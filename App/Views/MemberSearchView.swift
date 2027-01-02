@@ -8,6 +8,7 @@ struct MemberSearchView: View {
     @State private var query = ""
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var filter: Filter = .all
+    var anchor: DayKey? = nil
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -20,7 +21,7 @@ struct MemberSearchView: View {
 
     private var names: [String] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let today = DayKey.today
+        let today = anchor ?? .today
         return store.roster.keys
             .filter { name in
                 guard PinyinMatcher.matches(name: name, query: q) else { return false }
@@ -61,7 +62,7 @@ struct MemberSearchView: View {
                                     Haptics.select()
                                     withAnimation(DS.Motion.snappy) { filter = item }
                                 } label: {
-                                    Text(item.rawValue)
+                                    Text(item == .onDutyToday && anchor != nil ? "当天在班" : item.rawValue)
                                         .font(.caption.weight(active ? .bold : .medium))
                                         .padding(.horizontal, 11)
                                         .frame(minHeight: 44)
@@ -76,7 +77,8 @@ struct MemberSearchView: View {
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 } footer: {
-                    Text("\(filter.rawValue) · \(matches.count) / \(store.roster.count) 人")
+                    if let anchor { Text(anchor.description + " · " + anchor.weekdayText) }
+                    Text("\(filter == .onDutyToday && anchor != nil ? "当天在班" : filter.rawValue) · \(matches.count) / \(store.roster.count) 人")
                 }
             }
 
@@ -94,12 +96,12 @@ struct MemberSearchView: View {
                 }
             } else {
                 ForEach(matches, id: \.self) { name in
-                    let todayRaw = store.roster[name]?[.today]
+                    let todayRaw = store.roster[name]?[anchor ?? .today]
                     let todayDisplay = todayRaw.flatMap { ShiftDisplay(raw: $0, matcher: store.matcher) }
                     let fav = store.isFavorite(name)
                     HStack(spacing: DS.Space.s) {
                         NavigationLink {
-                            MemberScheduleView(name: name)
+                            MemberScheduleView(name: name, anchor: anchor)
                         } label: {
                             memberLayout {
                                 Avatar(name: name, size: 34)
@@ -185,6 +187,7 @@ struct MemberScheduleView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     let name: String
+    var anchor: DayKey? = nil
 
     private var days: [(day: DayKey, post: String)] {
         (store.roster[name] ?? [:]).map { (day: $0.key, post: $0.value) }.sorted { $0.day < $1.day }
@@ -244,6 +247,29 @@ struct MemberScheduleView: View {
                     } label: {
                         Label("去「找人换班」看看哪天方便互换", systemImage: "arrow.triangle.2.circlepath")
                             .font(.subheadline.weight(.medium))
+                    }
+                }
+            }
+
+            if let anchor {
+                Section("所选日期附近 · " + anchor.description) {
+                    ForEach((-2...2).map { anchor.adding(days: $0) }, id: \.self) { date in
+                        NavigationLink { DayRosterView(day: date) } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(date.dateText).font(.subheadline.weight(.medium))
+                                    if date == anchor {
+                                        Label("所选日期", systemImage: "location.fill")
+                                            .font(.caption).foregroundStyle(DS.Palette.accent)
+                                    }
+                                }
+                                Spacer()
+                                let raw = store.roster[name]?[date]
+                                Text(raw.map(store.matcher.displayName) ?? (store.publishedDays.contains(date) ? "无分工" : "未发布"))
+                                    .font(.body.weight(date == anchor ? .semibold : .regular))
+                                    .multilineTextAlignment(.trailing)
+                            }.frame(minHeight: 44)
+                        }
                     }
                 }
             }

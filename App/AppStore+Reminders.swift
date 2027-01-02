@@ -404,3 +404,41 @@ extension AppStore {
         applyPendingTaskTogglesBatch(pending, notifyWidget: notifyWidget, rescheduleTaskReminder: rescheduleTaskReminder)
     }
 }
+
+@MainActor
+extension AppStore {
+    /// Never mix a seven-day repair with a normal multi-category reschedule.
+    /// Both use the same serial queue, settings and capped planner.
+    var dutyAuditIdentity: SyncInputIdentity? {
+        guard !Self.isDemo, !persistenceBlocked, role != .manager,
+              !AppAccountManager.shared.isExternalRestricted else { return nil }
+        return SyncInputIdentity(aliases: settings.aliases, sourceURL: settings.sourceURL,
+                                 sourceUsername: settings.sourceUsername, syncViaWeb: settings.syncViaWeb)
+    }
+
+    func currentDutyPlan() -> [PlannedNotification] {
+        var current = planner
+        current.notes = groupNotes
+        return current.plan(schedule: reminderSchedule, now: Date())
+    }
+
+    func repairDutyReminders(_ audit: DutyShiftAudit, identity: SyncInputIdentity, plan: [PlannedNotification]) async {
+        guard identity == dutyAuditIdentity else { return }
+        let previous = rescheduleTask
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled, identity == self.dutyAuditIdentity else { return }
+            let auth = await NotificationService.authorizationStatus()
+            guard auth != .denied, auth != .notDetermined,
+                  self.dutyAuditIdentity == identity, plan == self.currentDutyPlan() else { return }
+            await NotificationService.reschedule(plan, voice: self.settings.voiceEnabled, repairing: audit) {
+                self.dutyAuditIdentity == identity && plan == self.currentDutyPlan()
+            }
+            let failure = await NotificationService.verifyDutyReminders(plan)
+            guard identity == self.dutyAuditIdentity, plan == self.currentDutyPlan() else { return }
+            self.dutyNotificationIssue = failure
+        }
+        rescheduleTask = task
+        await task.value
+    }
+}

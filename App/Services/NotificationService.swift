@@ -17,16 +17,32 @@ enum NotificationService {
         await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(prefix) }.count
     }
 
+    @MainActor
+    static func dutyAudit(plan: [PlannedNotification]) async -> DutyShiftAudit {
+        let pending = await center.pendingNotificationRequests()
+        let requests = pending.compactMap { request -> DutyShiftAudit.Registered? in
+            guard request.identifier.hasPrefix(prefix) else { return nil }
+            let trigger = request.trigger as? UNCalendarNotificationTrigger
+            return .init(id: request.identifier, fire: trigger?.nextTriggerDate(),
+                         title: request.content.title, body: request.content.body,
+                         route: request.content.userInfo["route"] as? String ?? "")
+        }
+        return DutyShiftAudit(plan: plan, registered: requests, now: Date(), calendar: .app)
+    }
+
     /// 删除旧的提醒，按最新排班重新登记。到点由系统直接弹出，App 不需要在后台运行。
     /// voice = true 时，通知铃声换成读出「今天，组D」的语音。
     @MainActor
-    static func reschedule(_ plan: [PlannedNotification], voice: Bool) async {
+    static func reschedule(_ plan: [PlannedNotification], voice: Bool,
+                           repairing audit: DutyShiftAudit? = nil,
+                           stillCurrent: @MainActor () -> Bool = { true }) async {
         // 先把通知内容（包括录语音，比较慢）全部准备好，再一次性替换旧提醒，
         // 避免中途被系统挂起时旧提醒已删、新提醒还没登记完
         var voiceFiles = Set<String>()
         var requests: [UNNotificationRequest] = []
         let store = AppStore.shared
         for n in plan {
+            if let audit, !audit.writeIDs.contains(n.id) { continue }
             let content = UNMutableNotificationContent()
             content.title = n.title
             content.body = n.body
@@ -38,8 +54,7 @@ enum NotificationService {
             content.threadIdentifier = "shift"
             // 点提醒直接打开说的那一天（晚上的提醒说的是明天）
             // 接班前提醒（「前一天晚上」那种是在前一天响）：id 里就是要值班的那天
-            var about = n.id.hasPrefix("shift-evening") ? n.day.adding(days: 1) : n.day
-            if n.id.hasPrefix("shift-lead-"), let d = DayKey(string: String(n.id.dropFirst("shift-lead-".count))) { about = d }
+            let about = DutyShiftAudit.about(n, calendar: .app)
             content.userInfo = ["route": "day:\(about)"]
             // 值遥测的提醒：勿扰、睡眠专注时也弹出（「时效性通知」，在系统设置里每个专注模式可以单独关掉）
             if store.settings.dutyTimeSensitive,
@@ -61,14 +76,24 @@ enum NotificationService {
         // 已经有更新的一次在排队：这次的内容过时了，不要替换
         if Task.isCancelled { return }
         // 先删掉不再需要的旧 shift- 提醒，再登记新的：防止旧 + 新合计超过 iOS 64 条待触发通知上限而静默丢弃最后几天的提醒
-        let keep = Set(requests.map(\.identifier))
-        let stale = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) && !keep.contains($0) }
+        let stale: [String]
+        if let audit {
+            // Voice generation can be slow. A second read prevents applying an
+            // obsolete preview after a sync or a reminder crossing its deadline.
+            guard await dutyAudit(plan: plan) == audit else { return }
+            stale = Array(audit.removeIDs)
+        } else {
+            let keep = Set(requests.map(\.identifier))
+            stale = await center.pendingNotificationRequests().map(\.identifier)
+                .filter { $0.hasPrefix(prefix) && !keep.contains($0) }
+        }
+        guard !Task.isCancelled, stillCurrent() else { return }
         if !stale.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: stale)
         }
         var registeredAll = true
         for request in requests {
-            if Task.isCancelled { return }
+            guard !Task.isCancelled, stillCurrent() else { return }
             do { try await center.add(request) }
             catch { registeredAll = false }
         }
@@ -77,7 +102,7 @@ enum NotificationService {
             store.dutyNotificationIssue = "部分值班提醒未登记，请检查通知权限并重新登记。"
             return
         }
-        VoiceSound.removeFiles(except: voiceFiles)
+        if audit == nil { VoiceSound.removeFiles(except: voiceFiles) }
     }
 
     /// 其他任务、计划和过境提醒会占用同一个系统队列，全部登记完成后才读回。

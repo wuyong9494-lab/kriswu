@@ -604,6 +604,8 @@ final class AppStore: ObservableObject {
         }
         #endif
         var s = AppSettings()
+        // 默认演示保留升级前的首页。指定参数可测试新安装推荐布局。
+        if !ProcessInfo.processInfo.arguments.contains("-recommendedDutyHome") { s.todayCardOrder = [] }
         // 工作留痕是真实记录（演示时照常能看）：面容 ID 锁照旧，文件也不挪地方
         s.workLogLock = settings.workLogLock
         s.aliases = [me]
@@ -1328,6 +1330,7 @@ final class AppStore: ObservableObject {
                 }
                 let changed = changes.filter { known.contains($0.day) }.count
                 let needsReview = SyncPolicy.looksBroken(known: known.count, changed: changed)
+                    || DutyShiftContinuity.needsDeletionReview(changes, calendar: .app)
                 let accepted = review?.id == pendingScheduleReview?.id && review?.approves(changes, input: input) == true
                 if (needsReview || review != nil && !changes.isEmpty) && !accepted {
                     let alreadyTold = settings.syncState == .anomaly

@@ -7,9 +7,20 @@ struct CalendarView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var workLog = WorkLogStore.shared
-    @State private var year = DayKey.today.year
-    @State private var month = DayKey.today.month
-    @State private var selectedDay: DayKey = .today
+    @Binding var selectedDutyDay: DayKey
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(onReturnHome: (() -> Void)? = nil, selectedDutyDay: Binding<DayKey>) {
+        self.onReturnHome = onReturnHome
+        _selectedDutyDay = selectedDutyDay
+    }
+
+    private var year: Int { selectedDay.year }
+    private var month: Int { selectedDay.month }
+    private var selectedDay: DayKey {
+        get { selectedDutyDay }
+        nonmutating set { selectedDutyDay = newValue }
+    }
     @State private var mode: DutyCalendarMode = .month
     @State private var editing: DayKey?
     @State private var flipForward = true
@@ -29,7 +40,7 @@ struct CalendarView: View {
         var id: String { rawValue }
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+    private let columns = Array(repeating: GridItem(.flexible(minimum: 44), spacing: 2), count: 7)
     private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
 
     private var colleagueNames: [String] {
@@ -52,115 +63,28 @@ struct CalendarView: View {
 
     var body: some View {
         let monthDays = mode.days(containing: selectedDay, calendar: .app)
-        let swapDaySet = Set(store.settings.swapRecords.map(\.day))
-        let mine = store.myRosterName.flatMap { store.roster[$0] } ?? [:]
-        let overlap = monthDays.filter { day in
-            guard let posts = mine[day], posts.contains("+") else { return false }
-            let rows = posts.split(separator: "+").map { (post: String($0), names: ["me"]) }
-            return !DutyAgenda.conflicts(rows: rows, matcher: store.matcher).isEmpty
-        }
-        let warningDaySet = Set(store.myRestWarnings().map(\.day)).union(overlap)
-        let workLogDaySet: Set<DayKey> = (store.settings.workLogLock && !workLog.unlocked)
-            ? []
-            : Set(workLog.entries.map { DayKey(date: $0.date, calendar: .app) })
-
         NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 14) {
-                    header
-                    calendarModeSelector
-                    if !overlap.isEmpty {
-                        CalendarConflictStrip(days: overlap, select: select)
-                    }
-                    overlayBar
-                    if let activeHighlight = highlightShiftName {
-                        HStack(spacing: 6) {
-                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(DS.Palette.accent)
-                            Text("正在筛选：\(activeHighlight)")
-                                .font(.caption.weight(.semibold))
-                            Spacer()
-                            Button {
-                                Haptics.tap()
-                                withAnimation(DS.Motion.snappy) { highlightShiftName = nil }
-                            } label: {
-                                Label("清除筛选", systemImage: "xmark.circle.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(DS.Palette.accent)
-                            }
-                            .buttonStyle(.plain)
+            GeometryReader { bounds in
+                let wide = bounds.size.width >= 790 && typeSize < .xxLarge
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView {
+                        LazyVStack(spacing: 20) {
+                            calendarCard(monthDays, compactList: bounds.size.width < 372)
+                            if !wide { selectedDetails(monthDays) }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(DS.Palette.accentSoft, in: Capsule())
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, DS.Space.m)
+                        .frame(maxWidth: DS.readableWidth)
+                        .frame(maxWidth: .infinity)
                     }
-                    VStack(spacing: DS.Space.xs) {
-                        if typeSize.isAccessibilitySize || mode == .timeline {
-                            ForEach(monthDays) { day in
-                                timelineRow(day, swapDaySet: swapDaySet, warningDaySet: warningDaySet, workLogDaySet: workLogDaySet)
-                                if day != monthDays.last { Divider() }
-                            }
-                        } else {
-                            LazyVGrid(columns: columns, spacing: DS.Space.xxs) {
-                                ForEach(weekdays, id: \.self) { w in
-                                    Text(w).font(.caption).foregroundStyle(.secondary)
-                                }
-                                ForEach(0..<(mode == .week ? 0 : leadingBlanks), id: \.self) { i in
-                                    Color.clear.frame(height: 64).id("blank-\(i)")
-                                }
-                                ForEach(monthDays) { day in
-                                    let subLabel = overlayLabel(for: day)
-                                    Button {
-                                        Haptics.select()
-                                        if selectedDay == day {
-                                            editing = day
-                                        } else {
-                                            withAnimation(DS.Motion.snappy) { select(day) }
-                                        }
-                                    } label: {
-                                        DayCell(
-                                            day: day,
-                                            isToday: day == DayKey.today,
-                                            isSelected: day == selectedDay,
-                                            subLabel: subLabel,
-                                            hasMemo: store.settings.dayMemos[day.description] != nil,
-                                            hasSwap: swapDaySet.contains(day),
-                                            hasWarning: warningDaySet.contains(day),
-                                            hasWorkLog: workLogDaySet.contains(day),
-                                            highlightShiftName: highlightShiftName
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("calendar.day.\(day.description)")
-                                }
-                            }
-                        }
+                    if wide {
+                        Divider()
+                        ScrollView {
+                            VStack(spacing: 20) { selectedDetails(monthDays) }
+                                .padding(18)
+                        }.frame(width: min(bounds.size.width * 0.48, 520))
                     }
-                    .card(padding: DS.Space.s)
-                    .id(monthDays.first?.description ?? mode.rawValue)
-                    .transition(.asymmetric(insertion: .move(edge: flipForward ? .trailing : .leading).combined(with: .opacity),
-                                            removal: .opacity))
-                    // 仅将水平切月手势限定在月历网格卡片上，避免与上方 overlayBar 横向滚动冲突
-                    .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
-                        if value.translation.width < -60 { move(1) }
-                        if value.translation.width > 60 { move(-1) }
-                    })
-
-                    // 内联选中日详情抽屉（点日期即时切换，无需频繁弹窗）
-                    SelectedDayDrawer(
-                        day: selectedDay,
-                        compareColleague: overlayMode == .compare ? activeCompareName : nil,
-                        onOpenEditor: { editing = selectedDay }
-                    )
-
-                    DutyCalendarIndex(days: monthDays, selected: selectedDay, select: select)
-                    MonthSummary(days: monthDays, isWeek: mode == .week, selectedShiftName: $highlightShiftName)
                 }
-                .padding(DS.Space.m)
-                .frame(maxWidth: DS.readableWidth)
-                .frame(maxWidth: .infinity)
             }
             .appBackground()
             .refreshable {
@@ -230,14 +154,122 @@ struct CalendarView: View {
                 if (note.object as? String) == "calendar" {
                     let today = DayKey.today
                     withAnimation(DS.Motion.spring) {
-                        year = today.year
-                        month = today.month
                         selectedDay = today
                         highlightShiftName = nil
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func calendarCard(_ monthDays: [DayKey], compactList: Bool) -> some View {
+        let swapDaySet = Set(store.settings.swapRecords.map(\.day))
+        let mine = store.myRosterName.flatMap { store.roster[$0] } ?? [:]
+        let overlap = monthDays.filter { day in
+            guard let posts = mine[day], posts.contains("+") else { return false }
+            let rows = posts.split(separator: "+").map { (post: String($0), names: ["me"]) }
+            return !DutyAgenda.conflicts(rows: rows, matcher: store.matcher).isEmpty
+        }
+        let warningDaySet = Set(store.myRestWarnings().map(\.day)).union(overlap)
+        let workLogDaySet: Set<DayKey> = (store.settings.workLogLock && !workLog.unlocked)
+            ? []
+            : Set(workLog.entries.map { DayKey(date: $0.date, calendar: .app) })
+
+        header
+        calendarModeSelector
+        if !overlap.isEmpty {
+            CalendarConflictStrip(days: overlap, select: select)
+        }
+        overlayBar
+        if let activeHighlight = highlightShiftName {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(DS.Palette.accent)
+                Text("正在筛选：\(activeHighlight)")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button {
+                    Haptics.tap()
+                    withAnimation(DS.Motion.snappy) { highlightShiftName = nil }
+                } label: {
+                    Label("清除筛选", systemImage: "xmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.Palette.accent)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(DS.Palette.accentSoft, in: Capsule())
+        }
+        VStack(spacing: DS.Space.xs) {
+            if compactList || typeSize >= .xxLarge || mode == .timeline {
+                ForEach(monthDays) { day in
+                    timelineRow(day, swapDaySet: swapDaySet, warningDaySet: warningDaySet, workLogDaySet: workLogDaySet)
+                    if day != monthDays.last { Divider() }
+                }
+            } else {
+                LazyVGrid(columns: columns, spacing: DS.Space.xxs) {
+                    ForEach(weekdays, id: \.self) { w in
+                        Text(w).font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(0..<(mode == .week ? 0 : leadingBlanks), id: \.self) { i in
+                        Color.clear.frame(height: 64).id("blank-\(i)")
+                    }
+                    ForEach(monthDays) { day in
+                        let subLabel = overlayLabel(for: day)
+                        Button {
+                            Haptics.select()
+                            if selectedDay == day {
+                                editing = day
+                            } else {
+                                withAnimation(DS.Motion.snappy) { select(day) }
+                            }
+                        } label: {
+                            DayCell(
+                                day: day,
+                                isToday: day == DayKey.today,
+                                isSelected: day == selectedDay,
+                                subLabel: subLabel,
+                                hasMemo: store.settings.dayMemos[day.description] != nil,
+                                hasSwap: swapDaySet.contains(day),
+                                hasWarning: warningDaySet.contains(day),
+                                hasWorkLog: workLogDaySet.contains(day),
+                                highlightShiftName: highlightShiftName
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("calendar.day.\(day.description)")
+                    }
+                }
+            }
+        }
+        .card(padding: 8)
+        .id(monthDays.first?.description ?? mode.rawValue)
+        .transition(reduceMotion ? .identity : .asymmetric(insertion: .move(edge: flipForward ? .trailing : .leading).combined(with: .opacity),
+                                removal: .opacity))
+        // 仅将水平切月手势限定在月历网格卡片上，避免与上方 overlayBar 横向滚动冲突
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+            guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+            if value.translation.width < -60 { move(1) }
+            if value.translation.width > 60 { move(-1) }
+        })
+    }
+
+    @ViewBuilder
+    private func selectedDetails(_ monthDays: [DayKey]) -> some View {
+        SelectedDayDrawer(
+            day: selectedDay,
+            compareColleague: overlayMode == .compare ? activeCompareName : nil,
+            onOpenEditor: { editing = selectedDay },
+            selectStart: select
+        )
+
+        DutyCalendarIndex(days: monthDays, selected: selectedDay, select: select)
+        MonthSummary(days: monthDays, isWeek: mode == .week, selectedShiftName: $highlightShiftName)
     }
 
     private func overlayLabel(for day: DayKey) -> (text: String, tint: Color)? {
@@ -372,8 +404,6 @@ struct CalendarView: View {
 
     private func select(_ day: DayKey) {
         selectedDay = day
-        month = day.month
-        year = day.year
     }
 
     private var calendarModeSelector: some View {
@@ -409,6 +439,7 @@ struct CalendarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(year)年\(month)月，点按选择日期")
+            .accessibilityIdentifier("calendar.selected.\(selectedDay.description)")
             .sheet(isPresented: $jumping) {
                 NavigationStack {
                     DatePicker("日期", selection: $jumpDate, displayedComponents: .date)
@@ -424,8 +455,6 @@ struct CalendarView: View {
                                     let day = DayKey(date: jumpDate, calendar: .app)
                                     jumping = false
                                     withAnimation(DS.Motion.spring) {
-                                        year = day.year
-                                        month = day.month
                                         selectedDay = day
                                         highlightShiftName = nil
                                     }
@@ -441,8 +470,6 @@ struct CalendarView: View {
                     Button("今天") {
                         Haptics.tap()
                         withAnimation {
-                            year = DayKey.today.year
-                            month = DayKey.today.month
                             selectedDay = DayKey.today
                             highlightShiftName = nil
                         }
@@ -450,6 +477,7 @@ struct CalendarView: View {
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.bordered)
                     .clipShape(Capsule())
+                    .frame(minHeight: 44)
                 }
                 Button { Haptics.tap(); move(-1) } label: {
                     Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44)
@@ -480,8 +508,6 @@ struct CalendarView: View {
         }
         let next = Period.shiftMonth(year: year, month: month, by: delta)
         withAnimation(DS.Motion.spring) {
-            month = next.month
-            year = next.year
             let first = DayKey(year: next.year, month: next.month, day: 1)
             let count = Calendar.app.range(of: .day, in: .month, for: first.date(calendar: .app, hour: 12))?.count ?? 1
             selectedDay = DayKey(year: next.year, month: next.month, day: min(selectedDay.day, count))
@@ -543,37 +569,39 @@ private struct DayCell: View {
             return display?.name != target
         }()
 
-        VStack(spacing: 2) {
+        VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
                 Text("\(day.day)")
-                    .font(.system(size: 14, weight: (isToday || isSelected) ? .heavy : .medium, design: .rounded))
+                    .font(.body.weight((isToday || isSelected) ? .bold : .medium).monospacedDigit())
                     .foregroundStyle(isToday ? Color.white : (holiday ? DS.Palette.danger : Color.primary))
                     .frame(width: 26, height: 26)
-                    .background(Circle().fill(isToday ? DS.Palette.accent : Color.clear))
+                    .background(Circle().fill(isToday ? DS.Palette.accentFill : Color.clear))
                 if holiday || makeup {
                     Text(holiday ? "休" : "班")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(holiday ? DS.Palette.danger : DS.Palette.info)
                         .offset(x: 9, y: -2)
                 }
             }
-            if let display {
-                Text(display.name)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(display.color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            } else {
-                Text("—")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+            if let display, store.role != .manager {
+                ViewThatFits(in: .horizontal) {
+                    Text(display.name).font(.footnote.weight(.medium)).fixedSize()
+                    if display.name == "值班交接前" {
+                        Text("交接前").font(.caption.weight(.medium)).fixedSize()
+                    }
+                    Image(systemName: display.symbol).font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(display.color)
+                .accessibilityLabel(display.name)
+            } else if store.role != .manager {
+                Text("—").font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityLabel("未发布")
             }
             if let subLabel {
                 Text(subLabel.text)
-                    .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(subLabel.tint)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.65)
             }
             HStack(spacing: 3) {
                 if hasMemo { Circle().fill(DS.Palette.warning).frame(width: 4, height: 4) }
@@ -583,7 +611,7 @@ private struct DayCell: View {
             }
             .frame(height: 5)
         }
-        .frame(maxWidth: .infinity, minHeight: 76, maxHeight: 76)
+        .frame(maxWidth: .infinity, minHeight: subLabel == nil ? 68 : 86)
         .padding(.vertical, 3)
         .opacity(dimmed ? 0.28 : 1)
         .background {
@@ -597,6 +625,7 @@ private struct DayCell: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -607,6 +636,7 @@ private struct SelectedDayDrawer: View {
     let day: DayKey
     let compareColleague: String?
     let onOpenEditor: () -> Void
+    let selectStart: (DayKey) -> Void
 
     var body: some View {
         let raw = store.shift(on: day)
@@ -619,7 +649,10 @@ private struct SelectedDayDrawer: View {
         let hasWorkPost = raw.map { !DayRules.posts($0, matcher: store.matcher).isEmpty } ?? false
 
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.xs) {
+            let heading = drawerSize >= .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+                : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+            heading {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(day.dateText)
@@ -638,12 +671,15 @@ private struct SelectedDayDrawer: View {
                     }
                 }
                 Spacer()
-                if let display {
+                if let display, store.role != .manager {
                     ShiftLabel(display: display, font: DS.Font.callout)
                 } else {
-                    Text("暂无排班").font(.caption).foregroundStyle(.secondary)
+                    Text(store.publishedDays.contains(day) ? "已发布" : "未发布")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+
+            DutyCrossDayTrack(day: day, select: selectStart)
 
             if !overlap.isEmpty {
                 NavigationLink { DayRosterView(day: day) } label: {
@@ -723,6 +759,8 @@ private struct SelectedDayDrawer: View {
                 }
                 .buttonStyle(.plain)
             }
+            Divider()
+            DutyDateChangesLink(day: day)
         }
         .card(tint: display?.color)
     }

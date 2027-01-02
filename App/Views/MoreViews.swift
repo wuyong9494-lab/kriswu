@@ -198,7 +198,7 @@ struct TaskChecklistCard: View {
 
 struct WeekRosterView: View {
     @EnvironmentObject private var store: AppStore
-    @State private var weekOffset = 0
+    @State private var anchorDay: DayKey
     @State private var postFilter: DayRosterView.PostFilter = .all
     @AppStorage("weekRoster.fitAllDays") private var fitAllDays = true
     @State private var selectedMember: String?
@@ -210,7 +210,16 @@ struct WeekRosterView: View {
     private let matrixOuterPadding: CGFloat = 10
     private let matrixCardPadding: CGFloat = 8
 
-    private var days: [DayKey] { Period.week(of: .today, offset: weekOffset) }
+    init(containing day: DayKey = .today) {
+        _anchorDay = State(initialValue: day)
+    }
+
+    private var days: [DayKey] { Period.week(of: anchorDay, offset: 0) }
+    private var weekOffset: Int {
+        let monday = Period.week(of: .today, offset: 0)[0].date(calendar: .app, hour: 12)
+        let anchor = days[0].date(calendar: .app, hour: 12)
+        return (Calendar.app.dateComponents([.day], from: monday, to: anchor).day ?? 0) / 7
+    }
 
     private var weekCaption: String {
         switch weekOffset {
@@ -233,8 +242,8 @@ struct WeekRosterView: View {
                     PeriodPager(
                         caption: weekCaption,
                         title: "\(days[0].month)/\(days[0].day) – \(days[6].month)/\(days[6].day)",
-                        back: { withAnimation(DS.Motion.spring) { weekOffset -= 1 } },
-                        forward: { withAnimation(DS.Motion.spring) { weekOffset += 1 } }
+                        back: { withAnimation(DS.Motion.spring) { anchorDay = anchorDay.adding(days: -7) } },
+                        forward: { withAnimation(DS.Motion.spring) { anchorDay = anchorDay.adding(days: 7) } }
                     )
                     .padding(.horizontal, DS.Space.m)
 
@@ -266,7 +275,7 @@ struct WeekRosterView: View {
                                 if weekOffset != 0 {
                                     Button("回到本周") {
                                         Haptics.tap()
-                                        withAnimation(DS.Motion.spring) { weekOffset = 0 }
+                                        withAnimation(DS.Motion.spring) { anchorDay = .today }
                                     }
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 11)
@@ -330,7 +339,7 @@ struct WeekRosterView: View {
         .navigationTitle("本周全员")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { selectedMember != nil }, set: { if !$0 { selectedMember = nil } })) {
-            if let name = selectedMember { MemberScheduleView(name: name) }
+            if let name = selectedMember { MemberScheduleView(name: name, anchor: anchorDay) }
         }
         .navigationDestination(isPresented: Binding(get: { viewingRosterDay != nil }, set: { if !$0 { viewingRosterDay = nil } })) {
             if let day = viewingRosterDay { DayRosterView(day: day) }
