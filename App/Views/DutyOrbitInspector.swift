@@ -206,6 +206,7 @@ struct DutyOrbitReplayControls: View {
     @Binding var speed: Int
     @Binding var reverse: Bool
     @Binding var layers: DutyOrbitLayers
+    @Binding var displayTime: DutyGlobe.DisplayTime
     let scene: Bool
     let aim: (DutyOrbitLayers.Camera) -> Void
     let toggle: () -> Void
@@ -384,6 +385,7 @@ struct DutyOrbitReplayControls: View {
         HStack {
             Menu {
                 Button(reverse ? "切为正向播放" : "切为反向播放") { playing = false; reverse.toggle() }
+                DutyOrbitTimePicker(displayTime:$displayTime)
                 Picker("回放速度", selection: $speed) {
                     ForEach([1, 2, 5, 10], id: \.self) { Text("\($0)×").tag($0) }
                 }
@@ -400,7 +402,7 @@ struct DutyOrbitReplayControls: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text((replay.wholePass ? "可见过境 · " : "成像回放 · ") + row.track).font(.subheadline.weight(.semibold))
-                    Text(clock.date, format: .dateTime.month().day().hour().minute().second().secondFraction(.fractional(1)))
+                    Text(String(displayTime.stamp(clock.date).dropFirst(5)) + " " + displayTime.rawValue)
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -423,11 +425,11 @@ struct DutyOrbitReplayControls: View {
                 .accessibilityLabel("成像窗口时间轴")
                 .accessibilityValue(String(format: "%.1f 秒，共 %.1f 秒", offset, duration))
             HStack {
-                Text(start, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
+                Text(String(displayTime.stamp(start,milliseconds:false).suffix(8)))
                 Spacer()
                 Text(String(format: "%.1f / %.1f 秒", offset, duration))
                 Spacer()
-                Text(replay.interval.upperBound, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
+                Text(String(displayTime.stamp(replay.interval.upperBound,milliseconds:false).suffix(8)))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             ViewThatFits(in: .horizontal) {
                 HStack { transport }

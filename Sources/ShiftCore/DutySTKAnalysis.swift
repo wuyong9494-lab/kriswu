@@ -93,6 +93,7 @@ extension DutySTKBatch {
         let created: Date
         let version: String
         let total, passed, skipped, missing, extra: Int
+        let matched, referenceCount, inconsistent: Int?
         let catalogIDs: [String]
         let metrics: [Statistic]
         private let objects: [History]?
@@ -106,8 +107,11 @@ extension DutySTKBatch {
             total = output.entries.count
             passed = output.successes
             skipped = output.skipped
-            missing = output.entries.reduce(0) { $0+($1.result?.missing ?? 0) }
-            extra = output.entries.reduce(0) { $0+($1.result?.extra ?? 0) }
+            missing = output.missing
+            extra = output.extra
+            referenceCount = output.referenceCount
+            matched = output.matched
+            inconsistent = output.inconsistent
             let matches = output.entries.compactMap { e in e.result != nil ? catalogID(e.name) : nil }
             catalogIDs = Array(Set(matches)).sorted()
             if includeObjects {
@@ -117,7 +121,9 @@ extension DutySTKBatch {
                     History(Output(entries:groups[key] ?? []),version:version,date:date,includeObjects:false)
                 }
             } else { objects = nil }
-            let grouped = Dictionary(grouping:output.entries.flatMap { $0.result?.summary ?? [] },by:\.metric)
+            // Do not import a known scenario mismatch into aggregate error statistics.
+            let comparable = output.entries.compactMap(\.result).filter { $0.differences.isEmpty }
+            let grouped = Dictionary(grouping:comparable.flatMap(\.summary),by:\.metric)
             metrics = S.Metric.allCases.compactMap { metric in
                 guard let records = grouped[metric] else { return nil }
                 let n = records.reduce(0) { $0+$1.count }

@@ -288,13 +288,16 @@ struct DutyImagingResults: View {
                     Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
                 }
                 layout {
-                    Text(imagingDate(row.instant)).font(.headline).foregroundStyle(DS.Palette.textPrimary)
-                    if type < .xLarge { Spacer(minLength: 2) }
-                    Text(row.best.rollText).font(.headline.bold()).foregroundStyle(DS.Palette.info)
+                    Text(row.best.rollText).font(.title3.bold()).foregroundStyle(Color(light:0x006451,dark:0x82F5CF))
+                    if type < .xLarge { Spacer(minLength:2) }
+                    Text(imagingDate(row.instant)).font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
                 }.monospacedDigit()
+                Label(row.evidenceSummary,systemImage:DutyOpportunity.conflicted(row) ? "exclamationmark.triangle" : "viewfinder")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(DutyOpportunity.conflicted(row) ? DS.Palette.warning : DS.Palette.textSecondary)
                 Text(row.target.name + "  ·  " + row.best.direction + "  ·  " + imagingDuration(row.duration))
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                Divider()
+                DutyWindowMarker(window:row.window,instant:row.instant,tint:Color(light:0x006451,dark:0x82F5CF))
                 Text(imagingDate(row.window.start) + " – " + imagingDate(row.window.end))
                     .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(DS.Palette.textPrimary)
                 Text(String(format: "太阳 %.1f°   ·   离轴 %.1f°   ·   斜距 %.1f km",
@@ -307,10 +310,6 @@ struct DutyImagingResults: View {
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 } else if rank.order == .cloud {
                     Text("暂无有效预报").font(.footnote).foregroundStyle(.secondary)
-                }
-                if DutyOpportunity.conflicted(row) {
-                    Label("候选时刻存在地形或光轴冲突，需核验",systemImage:"exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(DS.Palette.warning)
                 }
                 if let proportion = row.swath?.coveragePercent {
                     Text(String(format: "本景估算覆盖约 %.2f%%", proportion)).font(.footnote).foregroundStyle(DS.Palette.info)

@@ -247,7 +247,10 @@ private struct DutyAuditDesk: View {
                             }
                         }
                     }
-                    if let document { settings(document) }
+                    if let document {
+                        settings(document)
+                        DutyInputGuide().card()
+                    }
                     if processing { ProgressView("本机处理中").padding() }
                     if let error { Label(error,systemImage:"exclamationmark.triangle").foregroundStyle(DS.Palette.warning) }
                     if let document {
@@ -396,7 +399,7 @@ private struct DutyAuditDesk: View {
         var site: DutyGlobe.Station?
         var interval: ClosedRange<Date>?
         var minimum = 0.0
-        let star = selectedTrack, point = selectedTarget
+        let star = selectedTrack, point = selectedTarget, sourceTracks = imagingTracks
         if imaging == nil && doc.needsSite {
             guard let lat = Double(latitude), let lon = Double(longitude), let h = Double(altitude),
                   (-90...90).contains(lat),(-180...180).contains(lon),(-500...10000).contains(h) else {
@@ -417,11 +420,14 @@ private struct DutyAuditDesk: View {
         task = Task { [site,interval,minimum] in
             let work = Task.detached(priority:.userInitiated) { () throws -> DutySTK.Result in
                 if let imaging, imaging.trackNames.indices.contains(star), imaging.targetNames.indices.contains(point) {
+                    let orbit = sourceTracks.first { $0.name == imaging.trackNames[star] }
+                    let digest = try orbit.map { try DutyStudyLibrary.fingerprint($0) }
                     return try DutySTK.imaging(doc,computed:imaging,track:imaging.trackNames[star],
-                                               target:imaging.targetNames[point],leftPositive:left)
+                                               target:imaging.targetNames[point],leftPositive:left,orbit:orbit,samples:digest)
                 }
                 guard let track else { throw DutySTK.Issue("没有对应轨道。") }
-                return try DutySTK.compare(doc,track:track,site:site,interval:interval,minimum:minimum,referenceLeftPositive:left)
+                return try DutySTK.compare(doc,track:track,site:site,interval:interval,minimum:minimum,referenceLeftPositive:left,
+                                           samples:DutyStudyLibrary.fingerprint(track))
             }
             defer { processing = false }
             do {

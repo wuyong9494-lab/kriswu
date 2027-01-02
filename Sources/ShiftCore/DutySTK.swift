@@ -54,6 +54,7 @@ enum DutySTK {
         let ignored: [String]
         var object: String?
         var site: String?
+        var supplied = [InputKey:String]()
         var windows: Bool { rows.first?.end != nil }
         var state: Bool { rows.first?.position != nil }
         var needsSite: Bool { windows || rows.contains { !$0.fields.isEmpty } }
@@ -69,7 +70,7 @@ enum DutySTK {
     }
     enum Column: Hashable {
         case time, entry, exit, peak, satellite, site, duration, revolution
-        case p(Int), v(Int), metric(Metric)
+        case p(Int), v(Int), metric(Metric), input(InputKey)
     }
     static let maxBytes = 8_388_608
     static let maxRows = 40_000
@@ -116,6 +117,9 @@ enum DutySTK {
     private static func column(_ title: String) -> (Column,Double)? {
         let key = title.lowercased().filter { !" ()[]_\t".contains($0) }
             .replacingOccurrences(of: "/sec", with: "/s")
+        if let field = InputKey.allCases.first(where: { $0.rawValue.lowercased().filter { !" ()[]_".contains($0) } == key }) {
+            return (.input(field),1)
+        }
         switch key {
         case "timeutcg","timeutc","utc","utcg","时刻utc": return (.time,1)
         case "starttimeutcg","starttimeutc","startutc","startutcg","开始utc": return (.entry,1)
@@ -174,6 +178,8 @@ enum DutySTK {
         var separator: Character?
         var map: [Column:(Int,Double)] = [:]
         var groups = [Pair:[Reference]](), order = [Pair]()
+        var metadata = [Pair:[InputKey:String]]()
+        var inputs = [(Int,InputKey)]()
         var count = 0
         var time = Time()
         let blanks = try NSRegularExpression(pattern:" {2,}")
@@ -213,6 +219,7 @@ enum DutySTK {
                         continue
                     }
                     guard map[key] == nil else { throw bad("重复列 " + fields[j]) }
+                    if case let .input(field) = key { inputs.append((j,field)) }
                     map[key] = (j,factor)
                 }
                 let p = (0...2).filter { map[.p($0)] != nil }.count
@@ -248,6 +255,15 @@ enum DutySTK {
             if groups[key] == nil {
                 guard order.count < 256 else { throw bad("超过 256 组卫星与目标，请分批导入。") }
                 order.append(key)
+            }
+            for (index,field) in inputs where !fields[index].isEmpty {
+                guard let value = field.normalized(fields[index]) else {
+                    throw bad(field.rawValue + " 无效。仅支持 UTC 时标和 Fixed 地固输出。")
+                }
+                if let previous = metadata[key]?[field], previous != value {
+                    throw bad("同一对象的 " + field.rawValue + " 不一致，请分批导入。")
+                }
+                metadata[key,default:[:]][field] = value
             }
             let windows = map[.entry] != nil
             guard let at = time.parse(read(windows ? .entry : .time)) else { throw bad("时刻无效，请使用 UTCG 或 ISO UTC。") }
@@ -293,7 +309,7 @@ enum DutySTK {
             for (a,b) in zip(rows,rows.dropFirst()) where b.time == a.time || b.time < (a.end ?? a.time) {
                 throw Issue("第 \(b.line) 行与同一对象的其他时刻重复或窗口重叠，请检查星名、目标和约束。")
             }
-            return Report(rows:rows, columns:labels, ignored:ignored, object:key.satellite, site:key.site)
+            return Report(rows:rows, columns:labels, ignored:ignored, object:key.satellite, site:key.site, supplied:metadata[key] ?? [:])
         }
     }
 }

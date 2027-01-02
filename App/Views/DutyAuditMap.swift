@@ -20,11 +20,12 @@ struct DutyAuditMapContext {
 struct DutyAuditMapLink: View {
     let context: DutyAuditMapContext?
     let row: DutySTK.Difference
+    var pairs: [DutySTK.InputPair] = []
 
     var body: some View {
         if let context, context.track.simulation == nil, row.localTime != nil || row.referenceLine != nil {
             NavigationLink {
-                DutyAuditMap(context:context,row:row,candidate:context.candidate(for:row))
+                DutyAuditMap(context:context,row:row,candidate:context.candidate(for:row),pairs:pairs)
             } label: {
                 Label("在地球定位此行",systemImage:"globe.asia.australia")
             }.accessibilityIdentifier("duty.audit.map.open")
@@ -37,6 +38,7 @@ private struct DutyAuditMap: View {
     let context: DutyAuditMapContext
     let row: DutySTK.Difference
     let candidate: DutyImaging.Candidate?
+    let pairs: [DutySTK.InputPair]
     @State private var mode = 0
     @State private var flat = false
     @State private var follow = true
@@ -112,8 +114,19 @@ private struct DutyAuditMap: View {
                         } else {
                             Label("此时刻缺少轨道数据，无法定位。",systemImage:"exclamationmark.triangle")
                         }
-                        Text(row.status).font(.callout.weight(.medium))
-                        Text("显示本机轨道在所选 UTC 的位置。窗口按起点定位，最小离轴取本机对应的成像窗口。参考时刻仅用于切换时间。")
+                        if row.localWindow != nil || row.referenceWindow != nil {
+                            DutyAuditInstants(row:row) { time in
+                                freeTime = time; mode = 3; center()
+                            }.card()
+                        } else {
+                            Text(row.status).font(.callout.weight(.medium))
+                            ForEach(DutySTK.Metric.allCases.filter { row.residuals[$0] != nil }) { key in
+                                LabeledContent(key.rawValue,value:DutyOrbitExchange.n(row.residuals[key])+" "+key.unit)
+                                    .foregroundStyle(row.outliers.contains(key) ? DS.Palette.warning : DS.Palette.textPrimary)
+                            }
+                        }
+                        if !pairs.isEmpty { DutyAuditInputs(pairs:pairs).card() }
+                        Text("显示本机轨道在所选 UTC 的位置。参考时刻仅用于切换时间，不代表导入了参考轨迹。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }.frame(maxWidth:DS.readableWidth).padding().frame(maxWidth:.infinity)
                 }

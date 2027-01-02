@@ -48,9 +48,15 @@ enum DutySTKBatch {
         var successes: Int { entries.filter { $0.result?.withinLimits == true }.count }
         var skipped: Int { entries.filter { $0.result == nil }.count }
         var rows: Int { entries.reduce(0) { $0 + ($1.result?.rows.count ?? 0) } }
+        var matched: Int { entries.reduce(0) { $0+($1.result?.matched ?? 0) } }
+        var referenceCount: Int { entries.reduce(0) { $0+($1.result?.referenceCount ?? 0) } }
+        var missing: Int { entries.reduce(0) { $0+($1.result?.missing ?? 0) } }
+        var extra: Int { entries.reduce(0) { $0+($1.result?.extra ?? 0) } }
+        var inconsistent: Int { entries.filter { $0.result?.differences.isEmpty == false }.count }
+        var matchRate: Double? { referenceCount > 0 ? Double(matched)/Double(referenceCount) : nil }
         var valid: Bool { !entries.isEmpty && successes == entries.count }
         var worst: Entry? {
-            entries.filter { $0.result?.summary.isEmpty == false }.max { score($0) < score($1) }
+            entries.filter { $0.result?.summary.isEmpty == false && $0.result?.differences.isEmpty == true }.max { score($0) < score($1) }
         }
         private func score(_ entry: Entry) -> Double {
             entry.result?.summary.map { $0.maximum / $0.metric.tolerance }.max() ?? 0
@@ -117,7 +123,8 @@ enum DutySTKBatch {
         return items
     }
 
-    static func execute(_ inputs: [Input], scope: Scope, context: Context) throws -> Output {
+    static func execute(_ inputs: [Input], scope: Scope, context: Context,
+                        fingerprint: ((DutyGlobe.Track) throws -> String)? = nil) throws -> Output {
         guard !inputs.isEmpty, inputs.count <= groupLimit else { throw Issue("请先载入有效的报告。") }
         // Bound slow access solves, independent of the number of samples in a file.
         let windowCount = inputs.filter { $0.report.windows && $0.resolved }.count
@@ -128,6 +135,7 @@ enum DutySTKBatch {
                 throw Issue("单批可计算 256 个卫星与站点组合日，请按日期分批。")
             }
         }
+        var fingerprints = [String:String]()
         var entries = [Entry](), rows = 0
         for input in inputs {
             try Task.checkCancellation()
@@ -136,17 +144,25 @@ enum DutySTKBatch {
                              site:input.site ?? report.site,title:report.title)
             do {
                 guard input.resolved, let name = input.track else { throw Issue("卫星或目标未唯一匹配") }
+                let tracks = scope.tracks.filter { $0.name == name }
+                guard tracks.count <= 1 else { throw Issue("本机轨道标识不唯一") }
+                let orbit = tracks.first
+                if let orbit {
+                    guard orbit.simulation == nil, !S.example(name) else { throw Issue("模拟轨道无法用于精度验收") }
+                    if fingerprints[name] == nil { fingerprints[name] = try fingerprint?(orbit) }
+                    item.epoch = orbit.precision?.epoch
+                }
                 if let imaging = scope.imaging {
                     guard let target = input.site else { throw Issue("成像窗口缺少目标") }
-                    item.result = try S.imaging(report,computed:imaging,track:name,target:target,leftPositive:input.leftPositive)
+                    item.result = try S.imaging(report,computed:imaging,track:name,target:target,leftPositive:input.leftPositive,
+                                                orbit:orbit,samples:fingerprints[name])
                 } else {
-                    let tracks = scope.tracks.filter { $0.name == name }
-                    guard tracks.count == 1, let track = tracks.first else { throw Issue("本机轨道标识不唯一") }
+                    guard let track = orbit else { throw Issue("缺少本机轨道") }
                     let sites = scope.sites.filter { $0.name == input.site }
                     guard !report.needsSite || sites.count == 1 else { throw Issue("本机站点标识不唯一") }
-                    item.epoch = track.precision?.epoch
                     item.result = try S.compare(report,track:track,site:report.needsSite ? sites.first : nil,
-                                                interval:context.interval,minimum:context.elevation,referenceLeftPositive:input.leftPositive)
+                                                interval:context.interval,minimum:context.elevation,referenceLeftPositive:input.leftPositive,
+                                                samples:fingerprints[name])
                 }
             } catch is CancellationError { throw CancellationError() }
             catch { item.failure = error.localizedDescription }
@@ -164,11 +180,13 @@ enum DutySTKBatch {
         for entry in output.entries {
             let meta = [String(entry.id+1),entry.filename,entry.name,entry.site ?? "",entry.title]
             guard let result = entry.result else {
-                summary.append(meta+[entry.status,"","","","","",entry.failure ?? "",""])
+                summary.append(meta+[entry.status,"","","","","",entry.failure ?? "","","","",""])
                 continue
             }
             let counts = [String(result.rows.count),String(result.missing),String(result.extra),String(result.failed),String(result.flagged)]
-            summary.append(meta+[result.verdict]+counts+[result.warnings.joined(separator:" / "),result.conditions.joined(separator:" / ")])
+            let checks = [result.warnings.joined(separator:" / "),result.conditions.joined(separator:" / ")]
+            let matches = [String(result.matched),String(result.referenceCount),number(result.matchRate.map { 100*$0 })]
+            summary.append(meta+[result.verdict]+counts+checks+matches)
             for s in result.summary {
                 let identity = [s.metric.rawValue,s.metric.unit,number(s.metric.tolerance),String(s.count),String(s.failures)]
                 let values = [number(s.mean),number(s.absoluteMean),number(s.rms),number(s.p95),number(s.maximum),S.stamp(s.worst)]
@@ -179,15 +197,15 @@ enum DutySTKBatch {
                 let timing = [row.referenceLine.map(String.init) ?? "",row.revolution.map(String.init) ?? "",
                               S.stamp(row.time),row.localTime.map(S.stamp) ?? "",row.status]
                 let residuals = metrics.map { number(row.residuals[$0]) }
-                records.append(meta + timing + residuals)
+                records.append(meta + timing + residuals + row.windowColumns)
             }
         }
         var sheets: [DutyOrbitExchange.Sheet] = [
-            .init(name:"批次总览",headers:idCols+["结论","行数","漏报","多报","超差","待核","提示","条件"],rows:summary),
+            .init(name:"批次总览",headers:idCols+["结论","行数","漏报","多报","超差","待核","提示","条件","已匹配","参考行数","匹配率 %"],rows:summary),
             .init(name:"误差统计",headers:idCols+["指标","单位","阈值","有效","超差","均值","MAE","RMS","P95","最大绝对值","最差 UTC"],rows:stats)]
         if details {
             let head = idCols+["参考行","报告圈次","参考或未配对 UTC","本机 UTC","状态"]+metrics.map { $0.rawValue+" Δ "+$0.unit }
-            sheets.append(.init(name:"逐行偏差",headers:head,rows:records))
+            sheets.append(.init(name:"逐行偏差",headers:head + S.Difference.windowHeaders,rows:records))
         }
         return sheets
     }

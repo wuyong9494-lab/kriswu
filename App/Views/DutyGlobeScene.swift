@@ -562,7 +562,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 let color = DutyOrbitGlyph.color(key / 2)
                 let node = bands[key] ?? SCNNode()
                 if node.parent == nil { orbit.addChildNode(node); bands[key] = node }
-                node.geometry = lines(segments, color: color.withAlphaComponent(key < 2 ? (past ? 0.63 : 1) : (past ? 0.24 : 0.46)), dashed: past)
+                node.geometry = lines(segments, color: color.withAlphaComponent(key < 2 ? (past ? 0.68 : 1) : (past ? 0.16 : 0.34)), dashed: past)
             }
         }
 

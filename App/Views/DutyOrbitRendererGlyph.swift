@@ -83,17 +83,18 @@ enum DutyOrbitGlyph {
         var display = [Mark]()
         var occupied = [CGRect]()
         var clusters = [Int: Int]()
+        let separation: CGFloat = marks.count > 12 ? 39 : 32
         for mark in marks.sorted(by: { $0.vehicle.palette == 0 && $1.vehicle.palette != 0 }) {
             let p = mark.point
             guard bounds.contains(p) else { continue }
-            if let other = display.firstIndex(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < 26 }) {
+            if let other = display.firstIndex(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < separation }) {
                 display[other].neighbours.append(mark.vehicle.id)
                 clusters[other, default: 0] += 1
                 continue
             }
             let image = icon(mark.vehicle.palette)
             let origin = CGPoint(x: p.x - image.size.width / 2, y: p.y - image.size.height / 2)
-            image.draw(at: origin)
+            image.draw(at: origin,blendMode:.normal,alpha:mark.vehicle.palette == 0 ? 1 : 0.87)
             drawHeading(from: p, toward: mark.next, palette: mark.vehicle.palette)
             occupied.append(CGRect(origin: origin, size: image.size).insetBy(dx: -4, dy: -4))
             display.append(mark)

@@ -74,6 +74,7 @@ private struct DutyGlobeExplorer: View {
     @State private var imported: DutyGlobe.Dataset?
     @State private var selected = ""
     @State private var clock = DutyGlobe.Clock(at: Date())
+    @State private var displayTime = DutyGlobe.DisplayTime.beijing
     @State private var following = true
     @State private var minimum = 10.0
     @State private var cameraTarget: DutyGlobe.Point?
@@ -108,8 +109,10 @@ private struct DutyGlobeExplorer: View {
     @State private var showSky = false
     @State private var confirmWeather = false
     #if targetEnvironment(simulator)
-    @State private var stressModeCount = 0
+    @State private var stress = DutyGlobeStress()
     #endif
+    @State private var mapCamera = DutyGlobeMap.Camera()
+    @State private var mapViewport = DutyGlobeMap.Viewport()
     @State private var mapVisible = false
     @State private var allowTiles = false
     @State private var askForTiles = false
@@ -352,7 +355,7 @@ private struct DutyGlobeExplorer: View {
                     } else if let replay {
                         if let target { selection(target) }
                         DutyOrbitReplayControls(frame: frame, replay: replay, clock: $clock, playing: $playing,
-                                                speed: $replaySpeed, reverse: $reverse, layers: $layers,
+                                                speed: $replaySpeed, reverse: $reverse, layers: $layers, displayTime: $displayTime,
                                                 scene: !mapVisible && !flat && DutyGlobeCanvas.hasGPU,
                                                 aim: aim, toggle: togglePlayback, close: closeReplay)
                     } else if expanded {
@@ -434,7 +437,8 @@ private struct DutyGlobeExplorer: View {
             if frame.focus == nil || split { trackDetails(frame) }
             if split {
                 if let site = target { DutyPointInspector(frame: frame, site: site) }
-                DutyOrbitRail(data: data, selected: selected, report: lastResult, choose: select, jump: jump)
+                DutyOrbitRail(data:data,selected:selected,report:lastResult,instant:clock.date,
+                              displayTime:displayTime,focus:focusedWindow?.id,choose:select,jump:jump)
             }
         }
     }
@@ -473,7 +477,8 @@ private struct DutyGlobeExplorer: View {
         }
         if useLocal && reviewDate == nil { localPlans() }
         if !data.tracks.isEmpty {
-            DutyOrbitRail(data: data, selected: selected, report: lastResult, choose: select, jump: jump)
+            DutyOrbitRail(data:data,selected:selected,report:lastResult,instant:clock.date,
+                              displayTime:displayTime,focus:focusedWindow?.id,choose:select,jump:jump)
         }
         transport
         Text("长按地图选点。点按轨迹跳至对应时刻。可见性按 WGS84 估算，未计地形和折射。三维高度可在图层中切换比例。")
@@ -481,6 +486,7 @@ private struct DutyGlobeExplorer: View {
     }
 
     private func jump(_ window: DutyGlobeAccess.Window) {
+        playing = false
         selected = window.track
         if let lastResult { minimum = lastResult.minimum }
         clock.seek(window.peak)
@@ -500,6 +506,8 @@ private struct DutyGlobeExplorer: View {
                         layers.camera = .free
                         mapVisible = false
                         allowTiles = false
+                        mapCamera = .init()
+                        mapViewport = .init()
                         target = station
                         selected = track?.id ?? ""
                         following = station == nil
@@ -586,13 +594,29 @@ private struct DutyGlobeExplorer: View {
             if let lastResult {
                 Button { open(lastResult.mode, resumeResult: true) } label: {
                     HStack {
-                        Label("上次查询 · \(lastResult.report.windows.count) 个窗口", systemImage: "clock.arrow.circlepath")
+                        lastWindow(lastResult)
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption)
                     }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
-                }.accessibilityIdentifier("duty.orbit.last")
+                }.accessibilityHint("返回上次过境查询的所有窗口").accessibilityIdentifier("duty.orbit.last")
             }
         }.disabled(pending != nil)
+    }
+
+    @ViewBuilder private func lastWindow(_ lastResult:DutyOrbitResult) -> some View {
+        if let event = focusedWindow {
+            let active = event.start <= clock.date
+            let date = active ? event.end : event.start
+            VStack(alignment:.leading,spacing:3) {
+                Label((active ? "窗口内 · " : "下一窗 · ") + event.station.name,
+                      systemImage:active ? "dot.radiowaves.left.and.right" : "clock").lineLimit(1)
+                let text = active ? (event.clippedEnd ? "截取终点" : "出站") : (event.clippedStart ? "截取起点" : "入站")
+                Text(text + " " + String(displayTime.stamp(date,milliseconds:false).dropFirst(5))
+                     + " · " + displayTime.rawValue).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        } else {
+            Label("上次查询 · \(lastResult.report.windows.count) 个窗口", systemImage:"clock.arrow.circlepath")
+        }
     }
 
     private func queryButton(_ item: DutyOrbitTool, icon: String, title: String, hint: String) -> some View {
@@ -874,7 +898,8 @@ private struct DutyGlobeExplorer: View {
             if mapVisible, allowTiles {
                 DutyGlobeMap(frame: frame, target: target?.point, revision: cameraRevision,
                              pick: choose, seek: seek, clouds: showSky ? sky.image : nil,
-                             select: select, offline: { mapVisible = false; flat = true })
+                             select: select, offline: { changeMode(map:false,planar:true) },
+                             camera: $mapCamera, viewport: mapViewport)
             } else {
                 DutyGlobeCanvas(frame: frame, following: $following, center: cameraTarget,
                                 centerRevision: cameraRevision, select: select, pickGround: choose,
@@ -893,18 +918,30 @@ private struct DutyGlobeExplorer: View {
         #if targetEnvironment(simulator)
         // No stress code is compiled into a device archive. Advance only after
         // the new viewport has mounted. MapKit still requires explicit consent.
-        .task(id:mapVisible ? 2 : flat ? 1 : 0) {
+        .task(id:allowTiles && phase == .active ? stress.count : -1) {
             guard AppStore.isDemo, ProcessInfo.processInfo.arguments.contains("-orbitTransitionStress"),
-                  allowTiles, stressModeCount < 100 else { return }
-            do { try await Task.sleep(nanoseconds:350_000_000) } catch { return }
+                  phase == .active, allowTiles, !stress.complete else { return }
+            do { try await Task.sleep(nanoseconds:300_000_000) } catch { return }
             guard !Task.isCancelled, phase == .active else { return }
-            let step = stressModeCount % 3
-            stressModeCount += 1
-            changeMode(map:step == 2,planar:step == 1)
+            let step = stress.count
+            stress.record()
+            if step == DutyGlobeStress.steps {
+                changeMode(map:false,planar:false)
+            } else {
+                switch step % 5 {
+                case 0: expanded = true
+                case 1: changeMode(map:false,planar:false)
+                case 2: expanded = false
+                case 3: changeMode(map:false,planar:true)
+                default: changeMode(map:true,planar:false)
+                }
+            }
         }
         .overlay {
-            if stressModeCount == 100 {
-                Text("已切换 100 次").accessibilityIdentifier("duty.globe.transitions")
+            if stress.complete {
+                Text(stress.report).font(.caption).foregroundStyle(.white)
+                    .padding(8).background(.black.opacity(0.7))
+                    .accessibilityIdentifier("duty.globe.transitions")
             }
         }
         #endif
@@ -1137,30 +1174,25 @@ private struct DutyGlobeExplorer: View {
         }
     }
 
-    private var visiblePeaks: [Date] {
-        guard let lastResult else { return [] }
-        return lastResult.report.windows.compactMap { window in
-            guard window.track == selected else { return nil }
-            if let target {
-                let point = window.station.point
-                guard target.point.latitude == point.latitude, target.point.longitude == point.longitude,
-                      target.point.altitude == point.altitude else { return nil }
-            }
-            return window.peak
-        }
+    private var visibleWindows: [DutyGlobeAccess.Window] {
+        lastResult?.report.windows(for:selected,at:target) ?? []
+    }
+
+    private var focusedWindow: DutyGlobeAccess.Window? {
+        DutyGlobeAccess.Report.focused(visibleWindows,time:clock.date)
     }
 
     private func timeline(_ frame: DutyGlobeFrame, full: Bool) -> some View {
         DutyOrbitTimeline(clock: $clock, playing: $playing, speed: $speed, fineStep: $fineStep,
                           details: $showingTimeline, reverse: $reverse, fullscreen: full, track: frame.track,
-                          peaks: visiblePeaks,
+                          displayTime: $displayTime, windows: visibleWindows,
                           toggle: togglePlayback)
             .id(sceneRevision)
     }
 
     private var transport: some View {
         let hasImport = !demo && imported != nil
-        let panel = DutyGlobeTransport(clock: $clock, playing: $playing, speed: $speed, reverse:$reverse,
+        let panel = DutyGlobeTransport(clock:$clock,playing:$playing,speed:$speed,reverse:$reverse,displayTime:$displayTime,
                                        toggle:togglePlayback, interval: data.interval, hasImport: hasImport) {
             clearImport()
         }
@@ -1227,6 +1259,8 @@ private struct DutyGlobeExplorer: View {
         lastResult = nil
         mapVisible = false
         allowTiles = false
+        mapCamera = .init()
+        mapViewport = .init()
         let now = Date()
         if next {
             data = .demo(epoch: now)

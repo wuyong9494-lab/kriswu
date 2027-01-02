@@ -102,6 +102,7 @@ struct DutySTKBatchView: View {
             } footer: { Text("仅本机读取。最多 64 个 UTF-8 文件，合计 16 MB、4 万行。") }
             if !inputs.isEmpty {
                 settings
+                Section { DutyInputGuide() }
                 if let imaging = scope.imaging {
                     Section("成像分析时段") {
                         Text(DutySTK.stamp(imaging.interval.lowerBound))
@@ -207,7 +208,7 @@ struct DutySTKBatchView: View {
             context = .init(interval:a...b,elevation:el)
         }
         let resolved = current, all = inputs, conditions = context
-        run { try Batch.execute(all,scope:resolved,context:conditions) } done: { output = $0 }
+        run { try Batch.execute(all,scope:resolved,context:conditions,fingerprint:DutyStudyLibrary.fingerprint) } done: { output = $0 }
     }
     private func run<T:Sendable>(_ build:@escaping @Sendable () throws -> T,done:@escaping (T)->Void) {
         busy = true; typing = false; error = nil

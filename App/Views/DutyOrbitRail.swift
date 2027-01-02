@@ -5,6 +5,9 @@ struct DutyOrbitRail: View {
     let data: DutyGlobe.Dataset
     let selected: String
     let report: DutyOrbitResult?
+    let instant: Date
+    let displayTime: DutyGlobe.DisplayTime
+    let focus: DutyGlobeAccess.Window.ID?
     let choose: (String) -> Void
     let jump: (DutyGlobeAccess.Window) -> Void
     @State private var windows = true
@@ -29,13 +32,19 @@ struct DutyOrbitRail: View {
                             ForEach(report.report.windows) { item in
                                 Button { jump(item) } label: {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.peak, format: .dateTime.month().day().hour().minute().second())
+                                        if item.id == focus {
+                                            Label(item.start <= instant ? "当前窗口" : "下一窗",systemImage:"scope")
+                                                .font(.footnote.weight(.medium)).foregroundStyle(DS.Palette.accent)
+                                        }
+                                        Text(String(displayTime.stamp(item.peak,milliseconds:false).dropFirst(5)) + " " + displayTime.rawValue)
                                             .font(.headline.monospacedDigit())
                                         Text(item.track).font(.subheadline)
                                         Text(item.station.name + String(format: " · %.1f°", item.elevation))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    .padding(8).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(item.id == focus ? DS.Palette.accentSoft : Color.clear,in:RoundedRectangle(cornerRadius:12))
+                                    .contentShape(Rectangle())
                                 }
                                 Divider()
                             }

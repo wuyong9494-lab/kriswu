@@ -53,3 +53,50 @@ extension DutyGlobe {
         }
     }
 }
+
+extension DutyGlobe {
+    /// Presentation only. The shared UTC instant, the model and the reference
+    /// comparison always stay unchanged when the user switches clocks.
+    enum DisplayTime: String, CaseIterable, Sendable {
+        case beijing = "北京时间"
+        case utc = "UTC"
+
+        var zone: TimeZone { TimeZone(secondsFromGMT: self == .utc ? 0 : 8*3600) ?? .gmt }
+
+        func stamp(_ date: Date, milliseconds: Bool = true) -> String {
+            let digits = milliseconds ? 1_000.0 : 1.0
+            let rounded = (date.timeIntervalSince1970 * digits).rounded() / digits
+            let local = Date(timeIntervalSince1970:rounded + Double(zone.secondsFromGMT()))
+            return String(DutySTK.stamp(local).prefix(milliseconds ? 23 : 19)).replacingOccurrences(of:"T",with:" ")
+        }
+    }
+}
+
+extension DutyGlobeAccess.Report {
+    /// Reuse the solved windows. No propagation or sorting is run on slider
+    /// updates. When multiple stations overlap, retain the one nearest peak.
+    func windows(for track:String, at target:DutyGlobe.Station?) -> [DutyGlobeAccess.Window] {
+        windows.filter { window in
+            guard window.track == track else { return false }
+            guard let point = target?.point else { return true }
+            let site = window.station.point
+            return point.latitude == site.latitude && point.altitude == site.altitude
+                && (point.longitude - site.longitude).remainder(dividingBy:360) == 0
+        }
+    }
+
+    static func focused(_ windows:[DutyGlobeAccess.Window], time:Date) -> DutyGlobeAccess.Window? {
+        var current: DutyGlobeAccess.Window?
+        var next: DutyGlobeAccess.Window?
+        for item in windows where item.end >= time {
+            if item.start > time {
+                if let next, next.start <= item.start { continue }
+                next = item
+            } else {
+                if let current, abs(current.peak.timeIntervalSince(time)) <= abs(item.peak.timeIntervalSince(time)) { continue }
+                current = item
+            }
+        }
+        return current ?? next
+    }
+}

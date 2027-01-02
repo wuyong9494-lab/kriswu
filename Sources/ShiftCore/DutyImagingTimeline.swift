@@ -114,3 +114,35 @@ struct DutyImagingTimeline: Sendable {
         return .init(name:"窗口采样",headers:header,rows:rows)
     }
 }
+
+extension DutyImaging.Candidate {
+    /// A commanded angle after subtracting a user-supplied installation bias
+    /// is still a geometric demand. It is not an attitude measurement.
+    struct RollBudget: Sendable {
+        let required: Double
+        let left: Double
+        let right: Double
+        let calibrated: Bool
+        var margin: Double { min(left + required,right - required) }
+        var within: Bool { margin >= -1e-10 }
+        var ratio: Double {
+            let limit = required < 0 ? left : right
+            if required == 0 { return 0 }
+            guard limit > 0 else { return required < 0 ? -1 : 1 }
+            return max(-1,min(1,required / limit))
+        }
+    }
+
+    func budget(at geometry:DutyImaging.Geometry,limits:DutyImaging.Limits) -> RollBudget {
+        RollBudget(required:geometry.roll - (sensor?.rollBias ?? 0),left:limits.left,
+                   right:limits.right,calibrated:sensor?.rollBias != nil)
+    }
+
+    var evidenceSummary: String {
+        if DutyOpportunity.conflicted(self) { return "地形或光轴冲突，需核验" }
+        if pointing == nil && sensor?.halfAngle == nil { return "仅几何机会 · 缺姿态与视场" }
+        if pointing == nil { return "仅几何机会 · 缺对应姿态" }
+        if sensor?.halfAngle == nil || pointing?.inside == nil { return "仅几何机会 · 视场待确认" }
+        return "候选时刻在所填视场内 · 任务未核实"
+    }
+}

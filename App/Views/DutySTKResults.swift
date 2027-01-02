@@ -59,6 +59,12 @@ struct DutyAuditArchiveView: View {
                     ForEach(list) { log in
                         DisclosureGroup {
                             Text("漏报 \(log.missing) · 多报 \(log.extra) · 未算 \(log.skipped)")
+                            if let count = log.referenceCount, let matched = log.matched, count > 0 {
+                                Text("已计算组 · 匹配 \(matched) / \(count) · 输入不同 \(log.inconsistent ?? 0) 组")
+                            }
+                            if (log.inconsistent ?? 0) > 0 {
+                                Text("误差汇总已排除输入不同的组。").font(.footnote).foregroundStyle(.secondary)
+                            }
                             ForEach(log.metrics.indices,id:\.self) { i in
                                 let s = log.metrics[i]
                                 let unit = DutySTK.Metric(rawValue:s.name)?.unit ?? ""
@@ -120,27 +126,43 @@ struct DutySTKBatchResult: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selected: DutySTKBatch.Entry?
     @State private var onlyIssues = false
+    @State private var inputDifferences = false
+    private func include(_ row:DutySTKBatch.Entry) -> Bool {
+        if inputDifferences { return row.result?.differences.isEmpty == false }
+        return !onlyIssues || row.result?.withinLimits != true
+    }
     @State private var saved = false
     @State private var message: String?
+    private var batchHeader: some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text("\(output.successes) / \(output.entries.count) 组在阈值内").font(.title2.bold())
+            Text("核对 \(output.rows) 行 · 未算 \(output.skipped) 组").foregroundStyle(.secondary)
+            if let rate = output.matchRate {
+                Text("已计算组 · 匹配 " + String(output.matched) + " / " + String(output.referenceCount)
+                     + String(format:" · %.2f%%",rate * 100))
+                    .font(.subheadline.monospacedDigit())
+            }
+            Text("漏报 \(output.missing) · 多报 \(output.extra) · 输入不同 \(output.inconsistent) 组")
+                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            if let worst = output.worst, let value = worst.result?.summary.max(by:{
+                $0.maximum/$0.metric.tolerance < $1.maximum/$1.metric.tolerance
+            }) {
+                Button { selected = worst } label: {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("最大相对阈值偏差 · \(worst.name)").font(.callout.bold())
+                        Text(value.metric.rawValue+" · "+DutyOrbitExchange.n(value.maximum)+" "+value.metric.unit)
+                        Text(DutySTK.stamp(value.worst)).font(.caption.monospacedDigit())
+                    }
+                }.buttonStyle(.borderless)
+            }
+        }.padding(.vertical,6)
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    VStack(alignment:.leading,spacing:8) {
-                        Text("\(output.successes) / \(output.entries.count) 组在阈值内").font(.title2.bold())
-                        Text("核对 \(output.rows) 行 · 未算 \(output.skipped) 组").foregroundStyle(.secondary)
-                        if let worst = output.worst, let value = worst.result?.summary.max(by:{
-                            $0.maximum/$0.metric.tolerance < $1.maximum/$1.metric.tolerance
-                        }) {
-                            Button { selected = worst } label: {
-                                VStack(alignment:.leading,spacing:4) {
-                                    Text("最大相对阈值偏差 · \(worst.name)").font(.callout.bold())
-                                    Text(value.metric.rawValue+" · "+DutyOrbitExchange.n(value.maximum)+" "+value.metric.unit)
-                                    Text(DutySTK.stamp(value.worst)).font(.caption.monospacedDigit())
-                                }
-                            }.buttonStyle(.borderless)
-                        }
-                    }.padding(.vertical,6)
+                    batchHeader
                     OrbitSave(title:"导出批次报告",name:"STK-Batch-UTC",formats:["xlsx","csv"]) { [output] ext in
                         if ext == "csv" { return DutyOrbitExchange.csv(DutySTKBatch.sheets(output,details:true)[2]) }
                         guard output.rows <= 12000 else { throw DutySTK.Issue("Excel 最多 12000 行，请改用 CSV 或缩小批次。") }
@@ -156,7 +178,8 @@ struct DutySTKBatchResult: View {
                 } footer: { Text("Excel 包含条件和未计算的组。CSV 只导出已计算的明细行。摘要不含报告原文和点位。") }
                 Section {
                     Toggle("只看需复核的组",isOn:$onlyIssues)
-                    ForEach(output.entries.filter { !onlyIssues || $0.result?.withinLimits != true }) { row in
+                    if output.inconsistent > 0 { Toggle("仅看输入条件不同的组",isOn:$inputDifferences) }
+                    ForEach(output.entries.filter { include($0) }) { row in
                         Button { selected = row } label: {
                             VStack(alignment:.leading,spacing:5) {
                                 Text(row.name + (row.site.map { " · "+$0 } ?? "")).font(.headline)
@@ -208,7 +231,7 @@ struct DutySTKTraceView: View {
                     }
                     if let epoch { Text(String(format:"距历元 %+.3f 小时",point.time.timeIntervalSince(epoch)/3600)) }
                     let row = result.rows[point.id]
-                    DutyAuditMapLink(context:mapContext,row:row)
+                    DutyAuditMapLink(context:mapContext,row:row,pairs:result.inputs)
                     if row.residuals[.x] != nil {
                         vector(row)
                     }

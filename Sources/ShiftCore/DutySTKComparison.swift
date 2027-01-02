@@ -11,6 +11,8 @@ extension DutySTK {
         var referenceLine: Int?
         var localTime: Date?
         var revolution: Int?
+        var referenceWindow: WindowInstants?
+        var localWindow: WindowInstants?
         var residuals = [Metric:Double]()
         var issues = [String]()
         var outliers: [Metric] { Metric.allCases.filter { abs(residuals[$0] ?? 0) > $0.tolerance + 1e-9 } }
@@ -35,7 +37,12 @@ extension DutySTK {
     }
     struct Result: Sendable {
         let title: String
+        let inputs: [InputPair]
+        var differences: [InputPair] { inputs.filter { $0.state == .different } }
         let conditions: [String]
+        let matched: Int
+        let referenceCount: Int
+        var matchRate: Double? { referenceCount > 0 ? Double(matched)/Double(referenceCount) : nil }
         let rows: [Difference]
         let summary: [Summary]
         let missing, extra, flagged, failed: Int
@@ -44,15 +51,20 @@ extension DutySTK {
             !summary.isEmpty && !rows.isEmpty && missing + extra + flagged + failed == 0 && warnings.isEmpty
         }
         var verdict: String {
+            if !differences.isEmpty { return "输入条件不同，偏差仅供排查" }
             if failed > 0 { return "有指标超差" }
             if !withinLimits { return "需人工核对" }
             return "所比指标在阈值内"
         }
         init(_ title: String, _ rows: [Difference], conditions: [String], warnings: [String] = [],
-             missing: Int = 0, extra: Int = 0) {
+             missing: Int = 0, extra: Int = 0, inputs: [InputPair] = []) {
             self.title = title
-            self.conditions = conditions
-            self.warnings = warnings
+            self.inputs = inputs
+            self.conditions = conditions + inputs.map(\.description)
+            let inconsistent = inputs.filter { $0.state == .different }.map { $0.id.title }
+            self.warnings = warnings + (inconsistent.isEmpty ? [] : ["输入差异 · " + inconsistent.joined(separator:"、")])
+            self.referenceCount = rows.filter { $0.referenceLine != nil }.count
+            self.matched = rows.filter { $0.referenceLine != nil && $0.localTime != nil }.count
             self.rows = rows
             self.missing = missing
             self.extra = extra
@@ -74,11 +86,12 @@ extension DutySTK {
     }
 
     static func compare(_ report: Report, track: Track, site: Site? = nil, interval: ClosedRange<Date>? = nil,
-                        minimum: Double = 0, referenceLeftPositive: Bool = false) throws -> Result {
+                        minimum: Double = 0, referenceLeftPositive: Bool = false, samples: String? = nil) throws -> Result {
         guard track.simulation == nil, !example(track.name), !example(report.object) else {
             throw Issue("模拟轨道不能用于精度验收。请先载入星历或真实根数。")
         }
         guard !report.rows.isEmpty, !report.needsSite || site != nil else { throw Issue("请指定与报告一致的站点或目标。") }
+        let checks = report.checks(track:track,samples:samples,site:site,minimum:minimum,leftPositive:referenceLeftPositive)
         var conditions = [track.name + " · " + track.precisionLabel, "UTC · 地固系 · WGS84 椭球，无折射"] +
             (site.map { [$0.name + String(format:" · 纬 %.7f° 经 %.7f° 椭球高 %.2f m",$0.point.latitude,$0.point.longitude,$0.point.altitude*1000)] } ?? []) +
             (report.hasRoll ? [referenceLeftPositive ? "参照左正，已转换至右正" : "参照右正"] : [])
@@ -98,7 +111,7 @@ extension DutySTK {
             let partial = (result.unavailable + result.partial).isEmpty ? [] : ["星历未完整覆盖时段，无法判定完整性"]
             return try align(report, local:rows, interval:interval,
                              conditions:conditions + [String(format:"最低仰角 %.4f° · 仅几何可见",minimum)],
-                             warnings:warnings+partial, leftPositive:referenceLeftPositive)
+                             warnings:warnings+partial, leftPositive:referenceLeftPositive, inputs:checks)
         }
         var rows: [Difference] = []
         for row in report.rows {
@@ -169,7 +182,7 @@ extension DutySTK {
             }
             rows.append(diff)
         }
-        return Result(report.title,rows,conditions:conditions,warnings:warnings,missing:rows.filter { $0.localTime == nil }.count)
+        return Result(report.title,rows,conditions:conditions,warnings:warnings,missing:rows.filter { $0.localTime == nil }.count,inputs:checks)
     }
 
     private static func norm(_ v: V) -> Double { sqrt((v*v).sum()) }
@@ -179,7 +192,7 @@ extension DutySTK {
     }
 
     static func imaging(_ report: Report, computed: DutyImaging.Report, track: String,
-                        target: String, leftPositive: Bool) throws -> Result {
+                        target: String, leftPositive: Bool, orbit: Track? = nil, samples: String? = nil) throws -> Result {
         guard report.windows else { throw Issue("请选择带起止时刻的成像窗口报告。逐时刻比较请用精度中心。") }
         guard !example(track), !example(report.object), computed.trackNames.contains(track),
               computed.targetNames.contains(target) else { throw Issue("请核对非演示轨道和本次计算的目标。") }
@@ -198,13 +211,16 @@ extension DutySTK {
         let conditions = [track+" · "+target,"成像窗口 · 在最小离轴时刻比较角度与斜距",leftPositive ? "参照左正，已转换至右正" : "参照右正",
                           "侧摆左 \(l.left)° 右 \(l.right)° · 俯仰 ±\(l.pitch)° · 太阳高度 ≥ \(l.sun)°",
                           "持续 ≥ \(l.duration) s · 稳定 \(l.settle) s"]
-        return try align(report,local:rows,interval:computed.interval,conditions:conditions,warnings:warnings,leftPositive:leftPositive)
+        let checks = report.checks(track:orbit,samples:samples,site:computed.targets.first { $0.name == target },
+                                   minimum:nil,leftPositive:leftPositive,imaging:computed)
+        return try align(report,local:rows,interval:computed.interval,conditions:conditions,warnings:warnings,
+                         leftPositive:leftPositive,inputs:checks)
     }
 
     /// A pair is only scored when the overlap is unique in both directions.
     /// Split/merged windows are flagged. Never match across revolutions by row number.
     static func align(_ report: Report, local: [Local], interval: ClosedRange<Date>,
-                      conditions: [String], warnings: [String], leftPositive: Bool) throws -> Result {
+                      conditions: [String], warnings: [String], leftPositive: Bool, inputs: [InputPair] = []) throws -> Result {
         let actual = local.sorted { $0.window.start < $1.window.start }
         let reference = report.rows
         var matches = Array(repeating:[Int](),count:reference.count)
@@ -229,9 +245,11 @@ extension DutySTK {
         var diffs: [Difference] = []
         for (i,r) in reference.enumerated() {
             var d = Difference(id:i,time:r.time,referenceLine:r.line,revolution:r.revolution)
+            if let end = r.end { d.referenceWindow = WindowInstants(start:r.time,peak:r.peak,end:end) }
             if let j = matches[i].first, matches[i].count == 1, hits[j] == 1, let end = r.end {
                 let w = actual[j].window
                 d.localTime = w.start
+                d.localWindow = WindowInstants(start:w.start,peak:w.peak,end:w.end)
                 d.apply(.start, w.start.timeIntervalSince(r.time), 0)
                 d.apply(.stop, w.end.timeIntervalSince(end), 0)
                 if let time = r.peak { d.apply(.peak, w.peak.timeIntervalSince(time),0) }
@@ -246,12 +264,13 @@ extension DutySTK {
             diffs.append(d)
         }
         for (i,count) in hits.enumerated() where count == 0 {
-            let start = actual[i].window.start
-            diffs.append(Difference(id:diffs.count,time:start,localTime:start,issues:["未匹配 · 仅本机有"]))
+            let w = actual[i].window
+            let span = WindowInstants(start:w.start,peak:w.peak,end:w.end)
+            diffs.append(Difference(id:diffs.count,time:w.start,localTime:w.start,localWindow:span,issues:["未匹配 · 仅本机有"]))
         }
         return Result("逐窗对账",diffs.sorted { $0.time < $1.time },
                       conditions:conditions + [stamp(interval.lowerBound)+" — "+stamp(interval.upperBound)],
-                      warnings:warnings, missing:matches.filter(\.isEmpty).count, extra:hits.filter { $0==0 }.count)
+                      warnings:warnings, missing:matches.filter(\.isEmpty).count, extra:hits.filter { $0==0 }.count,inputs:inputs)
     }
 
     /// Compare two independently loaded ephemerides at the reference's own epochs.

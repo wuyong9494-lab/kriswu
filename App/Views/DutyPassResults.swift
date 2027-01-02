@@ -196,16 +196,24 @@ struct DutyOrbitResults: View {
     private func details(_ w: Window) -> some View {
         let geometry = output.geometry[w.id]
         let title = layout == .track ? w.station.name : layout == .station ? w.track : w.track + " · " + w.station.name
-        let buttons = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
-            Text(String(format: "最高 %.2f°　峰值斜距 %.1f km　%.1f 秒", w.elevation, w.rangeKM, w.end.timeIntervalSince(w.start)))
-                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        let buttons = size >= .xxLarge ? AnyLayout(VStackLayout(alignment:.leading)) : AnyLayout(HStackLayout())
+        return VStack(alignment:.leading,spacing:10) {
+            Text((layout == .track ? "" : "🛰️  ") + title).font(.headline)
             buttons {
-                instant(w.clippedStart ? "起点截断" : "进入", w.start, w)
-                instant("最高点", w.peak, w)
-                instant(w.clippedEnd ? "终点截断" : "离开", w.end, w)
+                Text(String(format:"峰值 %.2f°",w.elevation)).font(.title3.bold())
+                    .foregroundStyle(DS.Palette.textPrimary)
+                if size < .xxLarge { Spacer(minLength:2) }
+                Text(String(format:"峰值斜距 %.1f km",w.rangeKM))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }.monospacedDigit()
+            DutyWindowMarker(window:w,instant:w.peak,tint:DS.Palette.accent)
+            buttons {
+                instant(w.clippedStart ? "起点截断" : "入站",w.start,w)
+                instant("最高点",w.peak,w)
+                instant(w.clippedEnd ? "终点截断" : "出站",w.end,w)
             }
+            Text(String(format:"几何可见 %.1f 秒",w.end.timeIntervalSince(w.start)) + " · 本机时间")
+                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             if let geometry {
                 Button {
                     replay(Replay(track: w.track, station: w.station), geometry.closest)
@@ -247,7 +255,10 @@ struct DutyOrbitResults: View {
                     .font(.subheadline.monospacedDigit().weight(.semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 54)
-            .padding(.vertical, 4).background(DS.Palette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.vertical,4)
+            .foregroundStyle(title == "最高点" ? Color.white : Color(light:0x124DB5,dark:0xB4D2FF))
+            .background(title == "最高点" ? Color(light:0x184FB0,dark:0x224C95) : DS.Palette.accentSoft,
+                        in:RoundedRectangle(cornerRadius:13,style:.continuous))
         }.buttonStyle(.borderless)
         .accessibilityIdentifier(title == "最高点" ? "duty.orbit.peak" : "duty.orbit.edge")
     }

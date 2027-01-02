@@ -191,10 +191,7 @@ struct DutyAuditSummary: View {
         NavigationStack {
             List {
                 Section {
-                    Label(result.verdict,systemImage:result.withinLimits ? "checkmark.seal" : "exclamationmark.circle")
-                        .font(.title3.bold()).foregroundColor(result.withinLimits ? Color.green : DS.Palette.warning)
-                    Text(result.title).font(.headline)
-                    Text("共 \(result.rows.count) 行 · 超差 \(result.failed) · 待核 \(result.flagged)")
+                    summaryHeader
                     if !result.summary.isEmpty {
                         NavigationLink {
                             DutySTKTraceView(result:result,epoch:epoch,mapContext:mapContext)
@@ -205,7 +202,8 @@ struct DutyAuditSummary: View {
                         Text(result.warnings[i]).font(.callout).foregroundStyle(DS.Palette.warning)
                     }
                     DisclosureGroup("对账条件") {
-                        ForEach(result.conditions.indices,id:\.self) { i in Text(result.conditions[i]).font(.footnote) }
+                        let count = result.conditions.count - result.inputs.count
+                        ForEach(0..<count,id:\.self) { i in Text(result.conditions[i]).font(.footnote) }
                     }
                     OrbitSave(title:"保存对账报告",name:"Comparison-UTC",formats:["xlsx","csv","pdf"]) { [result] format in
                         let sheets = DutyOrbitExchange.audit(result)
@@ -214,6 +212,7 @@ struct DutyAuditSummary: View {
                         return WuMindXLSXExporter.makeWorkbook(sheets:sheets)
                     }
                 }
+                worstSection
                 Section("绝对偏差 · 展开查看统计") {
                     ForEach(result.summary) { s in metric(s) }
                 }
@@ -229,6 +228,30 @@ struct DutyAuditSummary: View {
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
         }.privacySensitive()
     }
+    @ViewBuilder private var summaryHeader: some View {
+        Label(result.verdict,systemImage:result.withinLimits ? "checkmark.seal" : "exclamationmark.circle")
+            .font(.title3.bold()).foregroundColor(result.withinLimits ? Color.green : DS.Palette.warning)
+        Text(result.title).font(.headline)
+        if let rate = result.matchRate {
+            Text("参考 \(result.referenceCount) 行 · 匹配 \(result.matched) 行 · " + String(format:"%.2f%%",rate*100))
+                .font(.headline.monospacedDigit())
+        }
+        Text("共 \(result.rows.count) 行 · 超差 \(result.failed) · 待核 \(result.flagged)")
+        if !result.inputs.isEmpty { DutyAuditInputs(pairs:result.inputs) }
+    }
+
+    @ViewBuilder private var worstSection: some View {
+        if let worst = result.summary.max(by:{ $0.maximum/$0.metric.tolerance < $1.maximum/$1.metric.tolerance }),
+           worst.failures > 0, let row = result.rows.first(where:{ $0.time == worst.worst && abs($0.residuals[worst.metric] ?? 0) == worst.maximum }) {
+            Section("最大相对阈值偏差") {
+                Text(worst.metric.rawValue + " · " + DutyOrbitExchange.n(worst.maximum) + " " + worst.metric.unit)
+                    .font(.title3.weight(.medium).monospacedDigit())
+                Text(DutySTK.stamp(row.time)).font(.footnote.monospacedDigit())
+                DutyAuditMapLink(context:mapContext,row:row,pairs:result.inputs)
+            }
+        }
+    }
+
     private func metric(_ s: DutySTK.Summary) -> some View {
         DisclosureGroup {
             LabeledContent("有效 / 超差",value:"\(s.count) / \(s.failures)")
@@ -241,7 +264,7 @@ struct DutyAuditSummary: View {
         } label: {
             VStack(alignment:.leading) {
                 Text(s.metric.rawValue).font(.headline)
-                Text("最大 \(DutyOrbitExchange.n(s.maximum)) \(s.metric.unit)")
+                Text("P95 \(DutyOrbitExchange.n(s.p95))  ·  最大 \(DutyOrbitExchange.n(s.maximum)) \(s.metric.unit)")
                     .font(.callout.monospacedDigit()).foregroundColor(s.failures > 0 ? DS.Palette.warning : Color.secondary)
             }
         }
@@ -250,7 +273,7 @@ struct DutyAuditSummary: View {
         DisclosureGroup {
             if let n = r.revolution { Text("报告圈次 \(n)") }
             if let t = r.localTime { Text("本地 " + DutySTK.stamp(t)).font(.caption) }
-            DutyAuditMapLink(context:mapContext,row:r)
+            DutyAuditMapLink(context:mapContext,row:r,pairs:result.inputs)
             ForEach(DutySTK.Metric.allCases.filter { r.residuals[$0] != nil }) { m in
                 LabeledContent(m.rawValue,value:DutyOrbitExchange.n(r.residuals[m])+" "+m.unit)
                     .foregroundColor(r.outliers.contains(m) ? DS.Palette.warning : Color.primary)

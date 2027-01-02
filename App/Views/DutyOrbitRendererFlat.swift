@@ -180,11 +180,11 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
 
         private func drawPath(_ path: DutyOrbitStroke) {
             let line = UIBezierPath()
-            line.lineWidth = path.palette == 0 ? 2.4 : 1.45
+            line.lineWidth = path.palette == 0 ? 2.8 : 1.25
             line.lineJoinStyle = .round
             if path.past { line.setLineDash([5, 4], count: 2, phase: 0) }
             append(path.points.lazy.map(\.point), to: line)
-            DutyOrbitGlyph.color(path.palette).withAlphaComponent(path.palette == 0 ? (path.past ? 0.65 : 1) : (path.past ? 0.22 : 0.47)).setStroke()
+            DutyOrbitGlyph.color(path.palette).withAlphaComponent(path.palette == 0 ? (path.past ? 0.65 : 1) : (path.past ? 0.17 : 0.35)).setStroke()
             line.stroke()
         }
 

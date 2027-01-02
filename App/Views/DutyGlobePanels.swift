@@ -5,6 +5,7 @@ struct DutyGlobeTransport: View {
     @Binding var playing: Bool
     @Binding var speed: Int
     @Binding var reverse: Bool
+    @Binding var displayTime: DutyGlobe.DisplayTime
     let toggle: () -> Void
     let interval: ClosedRange<Date>?
     let hasImport: Bool
@@ -14,13 +15,13 @@ struct DutyGlobeTransport: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack {
-                Text("推演时间").font(.headline)
+                Text("推演时间 · " + displayTime.rawValue).font(.headline)
                 Spacer()
                 Button("现在") { playing = false; clock.restart(at: Date()) }
                     .frame(minHeight: 44)
             }
             DatePicker("推演时间", selection: Binding(get: { clock.date }, set: { playing = false; clock.seek($0) }))
-                .labelsHidden()
+                .labelsHidden().environment(\.timeZone,displayTime.zone)
             Picker("推演跨度", selection: Binding(get: { clock.horizon }, set: { playing = false; clock.resize(to: $0) })) {
                 ForEach(DutyGlobe.Clock.Horizon.allCases, id: \.self) { horizon in
                     Text(horizon == .week ? "7 天" : "\(horizon.rawValue) 小时").tag(horizon)
@@ -31,11 +32,11 @@ struct DutyGlobeTransport: View {
                 Slider(value: Binding(get: { clock.offset }, set: { playing = false; clock.scrub(to: $0) }),
                        in: 0...clock.horizon.duration)
                     .accessibilityLabel("时间轴")
-                    .accessibilityValue(clock.date.formatted(date: .abbreviated, time: .standard))
+                    .accessibilityValue(displayTime.rawValue + " " + displayTime.stamp(clock.date))
                 HStack {
-                    Text(clock.start, format: .dateTime.month().day().hour().minute())
+                    Text(String(displayTime.stamp(clock.start,milliseconds:false).dropFirst(5)))
                     Spacer()
-                    Text(clock.end, format: .dateTime.month().day().hour().minute())
+                    Text(String(displayTime.stamp(clock.end,milliseconds:false).dropFirst(5)))
                 }
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -43,6 +44,7 @@ struct DutyGlobeTransport: View {
             layout {
                 Menu {
                     Button(reverse ? "切为正向播放" : "切为反向播放") { playing = false; reverse.toggle() }
+                    DutyOrbitTimePicker(displayTime:$displayTime)
                     Picker("播放速度", selection: $speed) {
                         ForEach([1, 10, 60, 300, 900], id: \.self) { value in
                             Text("\(value)×").tag(value)
@@ -67,7 +69,7 @@ struct DutyGlobeTransport: View {
                     step(seconds: 60)
                 }
                 Spacer(minLength: 0)
-                Text(clock.date, format: .dateTime.hour().minute().second())
+                Text(String(displayTime.stamp(clock.date,milliseconds:false).suffix(8)))
                     .font(.caption.monospacedDigit())
             }
             if hasImport {
@@ -79,8 +81,8 @@ struct DutyGlobeTransport: View {
                     } label: {
                         VStack(alignment: .leading, spacing: DS.Space.xxs) {
                             Label("星历时段 · 跳到起点", systemImage: "clock.arrow.circlepath")
-                            Text(interval.lowerBound.formatted(date: .abbreviated, time: .standard))
-                            Text(interval.upperBound.formatted(date: .abbreviated, time: .standard))
+                            Text(displayTime.stamp(interval.lowerBound))
+                            Text(displayTime.stamp(interval.upperBound))
                         }
                         .font(.footnote.monospacedDigit())
                     }

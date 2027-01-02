@@ -28,11 +28,13 @@ enum DutyOrbitExchange {
         var headings = ["参考行","参考或未配对时刻 UTC","本地时刻 UTC","结论","超差项","报告圈次"]
         let metrics = result.summary.map(\.metric)
         headings += metrics.map { $0.rawValue + " Δ " + $0.unit }
+        headings += DutySTK.Difference.windowHeaders
         let details = result.rows.map { r -> [String] in
             var cells = [r.referenceLine.map { String($0) } ?? "", DutySTK.stamp(r.time),
                          r.localTime.map(DutySTK.stamp) ?? "",r.status,r.outliers.map(\.rawValue).joined(separator:"、")]
             cells.append(r.revolution.map { String($0) } ?? "")
             cells += metrics.map { n(r.residuals[$0]) }
+            cells += r.windowColumns
             return cells
         }
         let stats = result.summary.map { s in
@@ -41,6 +43,8 @@ enum DutyOrbitExchange {
         }
         var info = [["对账",result.title],["结论",result.verdict],["符号","本地减参考，位置与速度为三维差值的模"],
                     ["漏报",String(result.missing)],["多报",String(result.extra)],["需复核",String(result.flagged)]]
+        info.append(["匹配 / 参考行",String(result.matched)+" / "+String(result.referenceCount)])
+        info.append(["匹配率 %",n(result.matchRate.map { 100*$0 })])
         info += result.conditions.map { ["条件",$0] } + result.warnings.map { ["提示",$0] }
         return [.init(name:"逐行对账",headers:headings,rows:details),
                 .init(name:"统计",headers:["指标","单位","阈值","有效","超差","均值","MAE","RMS","P95 绝对值","最大绝对值","最大偏差 UTC"],rows:stats),

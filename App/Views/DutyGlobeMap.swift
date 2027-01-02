@@ -14,14 +14,19 @@ struct DutyGlobeMap: View {
     let select: (String) -> Void
     let offline: () -> Void
 
-    @State private var camera = Camera()
+    @Binding var camera: Camera
+    let viewport: Viewport
     @State private var load = DutyMapLoad()
     @State private var attempt = 0
-    @State private var viewport = Viewport()
-    // Keep local only. A retry must not lose the region after a user pans.
-    private final class Viewport { var last: MKCoordinateRegion? }
+    // Retain only value types in the explorer, never a map, delegate or view.
+    // A new ground point, satellite or source invalidates the previous region.
+    final class Viewport {
+        var last: MKCoordinateRegion?
+        var revision: Int?
+        var pitch: CGFloat = 0
+    }
 
-    private enum Layer {
+    enum Layer {
         case street, hybrid, satellite
 
         @MainActor func configuration(relief: Bool) -> MKMapConfiguration {
@@ -40,7 +45,7 @@ struct DutyGlobeMap: View {
         }
     }
 
-    private struct Camera {
+    struct Camera {
         var layer = Layer.hybrid
         var supplementalNames = false
         var relief = false
@@ -55,7 +60,7 @@ struct DutyGlobeMap: View {
         let following = canFollow && camera.pausedRevision != revision
         Surface(frame: frame, target: target, revision: revision, camera: camera, following: following,
                 pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision },
-                generation: load.generation, load: $load, select: select, viewport: viewport)
+                generation: load.generation, load: $load, select: select, viewport: viewport, retry: attempt > 0)
             .id(attempt)
             .task(id: load.generation) { [session = load.generation] in
                 // A single clock per explicit layer selection. Rendering, network
@@ -144,7 +149,7 @@ struct DutyGlobeMap: View {
                 .accessibilityIdentifier("duty.globe.map.placeNames")
             Divider()
             if load.phase == .interrupted {
-                Text("部分地图请求失败，可保留当前画面或重试。")
+                Text("Apple 地图部分请求失败，保留已有画面。可重试或改用离线图。")
             }
             Button {
                 load.restart()
@@ -209,6 +214,7 @@ struct DutyGlobeMap: View {
         @Binding var load: DutyMapLoad
         let select: (String) -> Void
         let viewport: Viewport
+        let retry: Bool
 
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -390,9 +396,15 @@ struct DutyGlobeMap: View {
             let center = DutyGlobe.Point(latitude:min(85,max(-85,point.latitude)),longitude:point.longitude)
             if initial {
                 let width = next.target == nil ? 600_000.0 : 20_000.0
-                if let restored = next.viewport.last?.validOrbitRegion {
+                if next.viewport.revision == next.revision, var restored = next.viewport.last?.validOrbitRegion {
+                    if next.following { restored.center = center.mapCoordinate }
                     map.setRegion(restored, animated: false)
-                    map.accessibilityIdentifier = "duty.globe.map.canvas.restored"
+                    if next.camera.relief, next.viewport.pitch > 0, next.viewport.pitch.isFinite {
+                        let camera = map.camera
+                        camera.pitch = next.viewport.pitch
+                        map.setCamera(camera, animated:false)
+                    }
+                    if next.retry { map.accessibilityIdentifier = "duty.globe.map.canvas.restored" }
                 } else {
                     let region = MKCoordinateRegion(center: center.mapCoordinate,
                                                     latitudinalMeters: width, longitudinalMeters: width)
@@ -564,9 +576,9 @@ struct DutyGlobeMap: View {
             let tint = DutyOrbitGlyph.color(key / 2)
             renderer.strokeColor = source.camera.layer == .street
                 ? tint.blendedForRoads : tint
-            renderer.alpha = primary ? (past ? 0.65 : 1) : (past ? 0.27 : 0.55)
+            renderer.alpha = primary ? (past ? 0.65 : 1) : (past ? 0.2 : 0.39)
             if past { renderer.lineDashPattern = [6, 5] }
-            renderer.lineWidth = primary ? 3.4 : 2.2
+            renderer.lineWidth = primary ? 3.4 : 1.8
             renderer.lineJoin = .round
             renderer.lineCap = .round
             return renderer
@@ -689,6 +701,8 @@ struct DutyGlobeMap: View {
             if !initial, mapView.delegate === self, mapView.window != nil, mapView.bounds.usableForOrbitMap,
                let area = mapView.region.validOrbitRegion {
                 source?.viewport.last = area
+                source?.viewport.pitch = mapView.camera.pitch
+                source?.viewport.revision = source?.revision
             }
             scheduleLabels(on: mapView)
         }

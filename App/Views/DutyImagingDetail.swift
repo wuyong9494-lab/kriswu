@@ -102,10 +102,19 @@ struct DutyImagingDetail: View {
                                 })
         }
         .task(id: wholePass) {
-            curve = (0...96).map { i in
-                let date = range.start.addingTimeInterval(span * Double(i) / 96)
-                return DutyImaging.geometry(track: track, target: row.target.point, at: date)
+            curve = []
+            let start = range.start, seconds = span, site = row.target.point
+            let task = Task.detached(priority:.userInitiated) { [track] in
+                var samples = [Geometry?]()
+                for i in 0...96 {
+                    guard !Task.isCancelled else { break }
+                    let date = start.addingTimeInterval(seconds * Double(i) / 96)
+                    samples.append(DutyImaging.geometry(track:track,target:site,at:date))
+                }
+                return samples
             }
+            let samples = await withTaskCancellationHandler(operation:{ await task.value },onCancel:{ task.cancel() })
+            if !Task.isCancelled { curve = samples }
         }
         .task(id: playing) {
             while playing && !Task.isCancelled {
@@ -158,6 +167,9 @@ struct DutyImagingDetail: View {
                 Spacer()
                 Text(imagingDuration(row.duration)).font(.headline).foregroundStyle(DS.Palette.info)
             }
+            Label(row.evidenceSummary,systemImage:DutyOpportunity.conflicted(row) ? "exclamationmark.triangle" : "viewfinder")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(DutyOpportunity.conflicted(row) ? DS.Palette.warning : DS.Palette.textSecondary)
             LabeledContent("窗口开启", value: local(row.window.start))
             LabeledContent("最小离轴", value: local(row.instant)).foregroundStyle(DS.Palette.info)
             LabeledContent("窗口结束", value: local(row.window.end))
@@ -181,7 +193,8 @@ struct DutyImagingDetail: View {
             if let frame {
                 Text("离轴 " + angle(frame.offNadir) + "  ·  俯仰 " + frame.pitchText)
                     .font(.callout.monospacedDigit())
-                ImagingProjection(geometry: frame).frame(height: 170)
+                DutyRollGauge(budget:row.budget(at:frame,limits:report.limits)).padding(.top,6)
+                ImagingProjection(geometry:frame).frame(height:148)
             } else {
                 Text("此刻没有有效星历方向，或目标已在地平线下。")
             }
