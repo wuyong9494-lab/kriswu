@@ -39,7 +39,7 @@ struct DutyImagingSensorEditor: View {
                 Section {
                     entry(.init(track: nil), shared)
                 } footer: {
-                    Text("仅在本次分析中使用。仅当所选卫星具有相同参数时才设置通用值。")
+                    Text("仅当所选卫星具有相同参数时才设置通用值。除非主动保存分析快照，参数仅在本次使用。")
                 }
                 Section {
                     ForEach(tracks.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { track in
@@ -52,7 +52,9 @@ struct DutyImagingSensorEditor: View {
             .appList()
             .searchable(text: $query, prompt: "查找卫星")
             .navigationTitle("载荷与指向").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) {
+                Button("完成") { dismiss() }.accessibilityIdentifier("duty.imaging.profiles.done")
+            } }
             .sheet(item: $selected) { item in
                 let current: Profile? = item.track.map { sensors[$0] } ?? shared
                 InstrumentValues(name: item.label, profile: current) { updated in
@@ -77,7 +79,7 @@ struct DutyImagingSensorEditor: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote)
             }.frame(minHeight: 46).contentShape(Rectangle())
-        }
+        }.accessibilityIdentifier(item.track == nil ? "duty.imaging.profile.shared" : "duty.imaging.profile.individual")
     }
 
     private func summary(_ profile: Profile) -> String {
@@ -138,7 +140,9 @@ private struct InstrumentValues: View {
             .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { save() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { save() }.accessibilityIdentifier("duty.imaging.profile.save")
+                }
                 ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("收起键盘") { editing = false } }
             }
             .alert("请核对参数", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
@@ -154,6 +158,7 @@ private struct InstrumentValues: View {
             TextField("未提供", text: $values[i]).keyboardType(.numbersAndPunctuation)
                 .multilineTextAlignment(.trailing).frame(maxWidth: 116)
                 .focused($editing).accessibilityLabel(title)
+                .accessibilityIdentifier("duty.imaging.profile.field.\(i)")
         }
     }
 

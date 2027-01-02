@@ -182,6 +182,7 @@ private enum OrbitPDF {
 struct DutyAuditSummary: View {
     let result: DutySTK.Result
     var epoch: Date?
+    var mapContext: DutyAuditMapContext?
     @Environment(\.dismiss) private var dismiss
     @State private var issuesOnly = true
     @State private var shown = 40
@@ -196,7 +197,7 @@ struct DutyAuditSummary: View {
                     Text("共 \(result.rows.count) 行 · 超差 \(result.failed) · 待核 \(result.flagged)")
                     if !result.summary.isEmpty {
                         NavigationLink {
-                            DutySTKTraceView(result:result,epoch:epoch)
+                            DutySTKTraceView(result:result,epoch:epoch,mapContext:mapContext)
                         } label: { Label("误差向量、时间趋势与圈次",systemImage:"chart.xyaxis.line") }
                     }
                     if result.extra+result.missing > 0 { Text("漏报 \(result.missing) · 多报 \(result.extra)") }
@@ -249,6 +250,7 @@ struct DutyAuditSummary: View {
         DisclosureGroup {
             if let n = r.revolution { Text("报告圈次 \(n)") }
             if let t = r.localTime { Text("本地 " + DutySTK.stamp(t)).font(.caption) }
+            DutyAuditMapLink(context:mapContext,row:r)
             ForEach(DutySTK.Metric.allCases.filter { r.residuals[$0] != nil }) { m in
                 LabeledContent(m.rawValue,value:DutyOrbitExchange.n(r.residuals[m])+" "+m.unit)
                     .foregroundColor(r.outliers.contains(m) ? DS.Palette.warning : Color.primary)

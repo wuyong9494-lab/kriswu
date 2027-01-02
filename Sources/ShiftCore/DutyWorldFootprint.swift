@@ -34,6 +34,24 @@ struct DutyWorldFootprint: Sendable {
     var hasFrame: Bool { !path.isEmpty }
     var imported: Bool { source == .rotation || source == .vector }
 
+    /// Attach the current projected detector line to both sampled sides of
+    /// the nominal strip. Never mix an imported pose with the planned edges.
+    /// Rendering only; area/coverage integration still uses the full swath.
+    func outline(_ swath: DutyImagingSwath?) -> [Point] {
+        guard source == .fixed, hasFrame, let swath, swath.scanCount >= 2,
+              swath.boundary.count == 2*swath.scanCount + 30,
+              requirement.instant > swath.start, requirement.instant < swath.end else { return path }
+        let elapsed = requirement.instant.timeIntervalSince(swath.start)
+        let fraction = elapsed/swath.end.timeIntervalSince(swath.start)
+        let n = min(swath.scanCount-1,max(1,Int(ceil(fraction*Double(swath.scanCount-1)))))
+        var ring = Array(swath.boundary.prefix(n))
+        ring.append(contentsOf:path)
+        // The last 15 samples close the initial curved detector line.
+        ring.append(contentsOf:swath.boundary.suffix(n+15))
+        ring.append(swath.boundary[0])
+        return ring
+    }
+
     private static func cross(_ a: V, _ b: V) -> V {
         V(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x)
     }

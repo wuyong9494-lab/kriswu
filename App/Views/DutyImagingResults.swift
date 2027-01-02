@@ -31,7 +31,7 @@ struct DutyImagingResults: View {
                 HStack(spacing: 12) {
                     DutyReportExport(report: report, source: source)
                     Spacer(minLength: 4)
-                    DutyImagingAuditButton(report: report, source: source)
+                    DutyImagingAuditButton(report: report, source: source, tracks:tracks)
                 }.font(.callout.weight(.medium)).frame(minHeight: 44)
                 if let region = report.region {
                     ImagingRegionSummary(region:region,report:report) { detail = $0 }

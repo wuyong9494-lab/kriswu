@@ -298,6 +298,23 @@ final class DutyPageReviewTests: XCTestCase {
         let solve = app.buttons["duty.imaging.solve"]
         XCTAssertTrue(solve.isEnabled && solve.isHittable)
         recordOrbit("imaging-start", app)
+        // Supply an explicit optical angle in the simulator only. The app
+        // itself must never invent a field of view for a catalog entry.
+        XCTAssertFalse(app.buttons["duty.study.open"].exists)
+        let settings = app.buttons["duty.imaging.sensors"]
+        scrollToDutyControl(settings, in:app)
+        settings.tap()
+        let shared = app.buttons["duty.imaging.profile.shared"]
+        XCTAssertTrue(shared.waitForExistence(timeout:8))
+        shared.tap()
+        let field = app.textFields["duty.imaging.profile.field.0"]
+        XCTAssertTrue(field.waitForExistence(timeout:8))
+        field.tap()
+        field.typeText("5")
+        app.buttons["duty.imaging.profile.save"].tap()
+        let done = app.buttons["duty.imaging.profiles.done"]
+        XCTAssertTrue(done.waitForExistence(timeout:8))
+        done.tap()
         solve.tap()
         let result = app.buttons.matching(identifier: "duty.imaging.result").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 18))
@@ -352,6 +369,17 @@ final class DutyPageReviewTests: XCTestCase {
             let expected = action == "隐藏成像投影" ? "成像投影已隐藏" : original
             let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: status)
             XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
+        }
+        if app.descendants(matching:.any)["duty.globe.earth.canvas"].firstMatch.exists {
+            payload.tap()
+            let side = app.buttons.matching(NSPredicate(format:"identifier == %@ OR label == %@",
+                                                         "duty.world.payload.payload","载荷侧视")).firstMatch
+            XCTAssertTrue(side.waitForExistence(timeout:8))
+            side.tap()
+            recordOrbit("imaging-cone",app)
+        } else {
+            XCTAssertTrue(app.descendants(matching:.any)["duty.globe.flat.canvas"].firstMatch.exists)
+            recordOrbit("imaging-flat-projection",app)
         }
     }
 

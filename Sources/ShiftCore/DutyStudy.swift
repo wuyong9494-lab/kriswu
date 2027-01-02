@@ -95,7 +95,10 @@ struct DutyStudy: Identifiable, Codable, Sendable {
     func validate() throws {
         let identities = Set(orbits.map(\.key))
         let sites = Set(targets.map { $0.name.trimmingCharacters(in:.whitespacesAndNewlines).uppercased() })
-        guard version == 1, !orbits.isEmpty, identities.count == orbits.count, sites.count == targets.count,
+        func safe(_ time:Date) -> Bool { abs(time.timeIntervalSince1970) < 32_000_000_000 }
+        guard version == 1, safe(start), safe(end), safe(saved),
+              orbits.allSatisfy({ $0.epoch.map(safe) ?? true }),
+              !orbits.isEmpty, identities.count == orbits.count, sites.count == targets.count,
               end > start, end.timeIntervalSince(start) <= 604800, (1...64).contains(targets.count),
               (1...64).contains(vertices.count), !area || (routeStep == nil && terrain == nil),
               (targets+vertices).allSatisfy({ DutyImagingRegion.valid($0.station.point) }),

@@ -173,6 +173,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private var centerRevision = -1
         private let tags = DutyOrbitTagLayer()
         private let model = SCNNode()
+        private let aperture = SCNNode()
         private var followFloor = 1.1
         private var sites: [String: SCNNode] = [:]
         private let orbit = SCNNode(), trace = SCNNode(), beams = SCNNode(), rings = SCNNode()
@@ -344,6 +345,16 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                         model.look(at: next, up: vehicle.point.normal.scene, localFront: SCNVector3(0, 0, 1))
                     }
                 }
+                aperture.simdOrientation = simd_quatf(angle:0,axis:SIMD3(1,0,0))
+                if let aim = frame.projection?.center, frame.layers.showImaging {
+                    // Only articulate the illustrative optics. Sensor data
+                    // does not establish spacecraft body orientation.
+                    let local = model.convertPosition(aim.surface,from:nil)
+                    let ray = SIMD3(local.x,local.y,local.z)
+                    if simd_length_squared(ray) > 1e-12 {
+                        aperture.simdOrientation = simd_quatf(from:SIMD3(0,-1,0),to:simd_normalize(ray))
+                    }
+                }
             }
             var connections: [[SCNVector3]] = []
             let contacts = frame.contacts.filter { frame.shows($0) }
@@ -401,7 +412,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             }
             guard frame.layers.showImaging else { return }
             let color = frame.payloadTint
-            payloadOutline.geometry = lines([rim],color:color)
+            payloadOutline.geometry = lines([frame.payloadPath.map(\.surface)],color:color)
             guard perspective != .sensor, perspective != .observer, perspective != .nadir else { return }
             let apex = focus.vehicle(enhanced)
             var rays = [[apex,center.surface]]
@@ -495,10 +506,11 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             housing.firstMaterial?.diffuse.contents = UIColor.darkGray
             let barrel = SCNNode(geometry:housing)
             barrel.position = SCNVector3(0,-0.009,0)
-            model.addChildNode(barrel)
+            model.addChildNode(aperture)
+            aperture.addChildNode(barrel)
             let lens = sphere(0.0045, color: DutyOrbitGlyph.color(0))
             lens.position = SCNVector3(0,-0.01,0)
-            model.addChildNode(lens)
+            aperture.addChildNode(lens)
             model.isHidden = true
         }
 
@@ -582,7 +594,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             tags.toward = point.normal
             tags.distance = distance
             tags.setNeedsDisplay()
-            let factor = Float(min(1.6, max(0.02, (distance - 1) / 2.5)))
+            var factor = Float(min(1.6, max(0.02, (distance - 1) / 2.5)))
+            if perspective == .sensor && lineOfSight {
+                factor *= Float(min(1,(camera.camera?.fieldOfView ?? 44)/44))
+            }
             let scale = SCNVector3(factor, factor, factor)
             for site in sites.values { site.scale = scale }
             for pin in surveyNodes.childNodes { pin.scale = scale }

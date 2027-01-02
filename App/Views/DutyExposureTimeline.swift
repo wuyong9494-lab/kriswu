@@ -73,6 +73,7 @@ struct DutyExposureTimeline: View {
             }
         }
         .onChange(of:phase) { if $0 == .background { forecasts = []; weather = nil } }
+        .onChange(of:account.isExternalRestricted) { if $0 { forecasts = []; weather = nil } }
     }
 
     private func refreshModel() {
@@ -110,7 +111,8 @@ struct DutyExposureTimeline: View {
                         }
                         let x = max(1,min(size.width-2,unit*(CGFloat(idx)+0.5)))
                         context.fill(Path(CGRect(x:x-1,y:0,width:3,height:size.height)),with:.color(.primary))
-                    }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged { value in
+                    }.contentShape(Rectangle()).simultaneousGesture(DragGesture(minimumDistance:0).onChanged { value in
+                        guard abs(value.translation.height) < max(4,abs(value.translation.width)) else { return }
                         let i = min(n-1,max(0,Int(value.location.x/max(geo.size.width,1)*CGFloat(n))))
                         seek(s.steps[i].date)
                     })

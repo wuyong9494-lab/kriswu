@@ -67,7 +67,7 @@ struct DutySTKBatchView: View {
                 }
             }
             .sheet(isPresented:$openHistory) { DutyAuditArchiveView() }
-            .sheet(item:$output) { DutySTKBatchResult(output:$0) }
+            .sheet(item:$output) { DutySTKBatchResult(output:$0,scope:current,minimum:windows ? Double(minimum) ?? 0 : 0) }
             .alert("批量核对",isPresented:Binding(get:{error != nil},set:{ if !$0 {error = nil} })) {
                 Button("知道了") { }
             } message: { Text(error ?? "") }

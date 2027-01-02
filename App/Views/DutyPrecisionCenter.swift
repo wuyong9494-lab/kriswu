@@ -161,6 +161,7 @@ private struct DutyAuditGuide: View {
 struct DutyImagingAuditButton: View {
     let report: DutyImaging.Report
     let source: String
+    let tracks: [DutyGlobe.Track]
     @State private var open = false
     @State private var batch = false
     var body: some View {
@@ -171,7 +172,7 @@ struct DutyImagingAuditButton: View {
         .sheet(isPresented:$open) {
             NavigationStack {
                 DutyAuditDesk(track:nil,sites:[],target:nil,date:report.interval.lowerBound,
-                              source:source, comparingTracks:false, imaging:report)
+                              source:source, comparingTracks:false, imaging:report, imagingTracks:tracks)
                     .navigationTitle("成像窗口对账").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement:.cancellationAction) { Button("关闭") { open = false } }
@@ -182,7 +183,7 @@ struct DutyImagingAuditButton: View {
                         }
                     }
                     .sheet(isPresented:$batch) {
-                        DutySTKBatchView(scope:.init(tracks:[],sites:report.targets,imaging:report))
+                        DutySTKBatchView(scope:.init(tracks:tracks,sites:report.targets,imaging:report))
                     }
             }.privacySensitive()
         }
@@ -197,6 +198,7 @@ private struct DutyAuditDesk: View {
     let source: String
     let comparingTracks: Bool
     var imaging: DutyImaging.Report?
+    var imagingTracks: [DutyGlobe.Track] = []
     var orientation: DutyPrecision.Table?
     var completed: ((String) -> Void)?
     @State private var document: DutySTK.Report?
@@ -215,6 +217,7 @@ private struct DutyAuditDesk: View {
     @State private var selectedTrack = 0
     @State private var selectedTarget = 0
     @State private var output: DutySTK.Result?
+    @State private var mapContext: DutyAuditMapContext?
     @State private var task: Task<Void,Never>?
     @State private var otherTracks: [DutyGlobe.Track] = []
     @State private var otherChoice = 0
@@ -266,7 +269,8 @@ private struct DutyAuditDesk: View {
             else if case let .failure(err) = result { error = err.localizedDescription }
         }
         .sheet(isPresented:Binding(get:{ output != nil },set:{ if !$0 { output = nil } })) {
-            if let output { DutyAuditSummary(result:output,epoch:track?.precision?.epoch) }
+            if let output { DutyAuditSummary(result:output,epoch:mapContext?.track.precision?.epoch ?? track?.precision?.epoch,
+                                              mapContext:mapContext) }
         }
         .onAppear { if let chosen = ground.first, choice == -1 && latitude.isEmpty { choice = 0; select(chosen) } }
         .onDisappear { task?.cancel(); processing = false }
@@ -424,6 +428,13 @@ private struct DutyAuditDesk: View {
                 let result = try await withTaskCancellationHandler(operation:{ try await work.value },onCancel:{ work.cancel() })
                 try Task.checkCancellation()
                 completed?((comparingTracks ? "轨道对比" : "STK 报告") + " · " + result.title + " · " + result.verdict)
+                if let imaging, imaging.trackNames.indices.contains(star), imaging.targets.indices.contains(point) {
+                    mapContext = imagingTracks.first { $0.name == imaging.trackNames[star] }.map {
+                        .init(track:$0,site:imaging.targets[point],minimum:0,imaging:imaging)
+                    }
+                } else {
+                    mapContext = track.map { .init(track:$0,site:site,minimum:minimum,imaging:nil) }
+                }
                 output = result
             } catch is CancellationError {} catch { self.error = error.localizedDescription }
         }

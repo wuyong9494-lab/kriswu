@@ -91,7 +91,10 @@ struct DutyImagingDetail: View {
         .sheet(isPresented: $weather) {
             DutyCloudCoverPanel(point: row.target.point, selection: instant, windows: comparable, imaging: true,
                                 region: report.region, swath: row.swath,
-                                connectTimeline:{ linkedWeather = $0 })
+                                connectTimeline:{ value in
+                                    linkedWeather = value
+                                    if value != nil { weather = false }
+                                })
         }
         .task(id: wholePass) {
             curve = (0...96).map { i in

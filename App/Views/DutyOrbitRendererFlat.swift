@@ -121,7 +121,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
                 if frame.hasFrame {
                     let path = UIBezierPath()
                     path.lineWidth = 3
-                    append(frame.path,to:path)
+                    append(source.snapshot.payloadPath,to:path)
                     path.stroke()
                 }
             }

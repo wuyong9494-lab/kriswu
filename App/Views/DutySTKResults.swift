@@ -109,6 +109,13 @@ struct DutyAuditArchiveView: View {
 
 struct DutySTKBatchResult: View {
     let output: DutySTKBatch.Output
+    let scope: DutySTKBatch.Scope
+    let minimum: Double
+    private func context(_ row:DutySTKBatch.Entry) -> DutyAuditMapContext? {
+        guard let track = scope.tracks.first(where:{ $0.name == row.name }) else { return nil }
+        let site = (scope.imaging?.targets ?? scope.sites).first { $0.name == row.site }
+        return .init(track:track,site:site,minimum:minimum,imaging:scope.imaging)
+    }
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var selected: DutySTKBatch.Entry?
@@ -163,7 +170,7 @@ struct DutySTKBatchResult: View {
             }.appList().navigationTitle("批次结果").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
             .sheet(item:$selected) { row in
-                if let result = row.result { DutyAuditSummary(result:result,epoch:row.epoch) }
+                if let result = row.result { DutyAuditSummary(result:result,epoch:row.epoch,mapContext:context(row)) }
             }
         }.privacySensitive()
     }
@@ -173,13 +180,15 @@ struct DutySTKTraceView: View {
     typealias Metric = DutySTK.Metric
     let result: DutySTK.Result
     let epoch: Date?
+    let mapContext: DutyAuditMapContext?
     @State private var metric: Metric
     @State private var trace: DutySTK.Trace?
     @State private var selection: DutySTK.Trace.Point?
     @State private var count = 20
-    init(result: DutySTK.Result,epoch: Date?) {
+    init(result: DutySTK.Result,epoch: Date?,mapContext:DutyAuditMapContext? = nil) {
         self.result = result
         self.epoch = epoch
+        self.mapContext = mapContext
         _metric = State(initialValue:result.summary.first?.metric ?? .position)
     }
     var body: some View {
@@ -199,6 +208,7 @@ struct DutySTKTraceView: View {
                     }
                     if let epoch { Text(String(format:"距历元 %+.3f 小时",point.time.timeIntervalSince(epoch)/3600)) }
                     let row = result.rows[point.id]
+                    DutyAuditMapLink(context:mapContext,row:row)
                     if row.residuals[.x] != nil {
                         vector(row)
                     }

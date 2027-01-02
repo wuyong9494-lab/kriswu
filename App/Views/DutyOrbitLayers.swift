@@ -126,7 +126,7 @@ extension DutyGlobeFrame {
         let survey: UUID
         let replay: UUID?
         let recorded: Bool
-        let progress: Int?
+        let complete: Bool
         let relief: UUID?
     }
 
@@ -134,15 +134,13 @@ extension DutyGlobeFrame {
         OverlayKey(grid: layers.grid,
                    terminatorMinute: layers.terminator ? Int(date.timeIntervalSince1970/60) : nil,
                    survey: survey.revision, replay: layers.showImaging ? replay?.id : nil,
-                   recorded: layers.useAttitude, progress: sweepStep,
+                   recorded: layers.useAttitude, complete: complete,
                    relief: layers.showTerrain ? layers.terrain?.id : nil)
     }
 
-    private var sweepStep: Int? {
-        guard layers.showImaging, !layers.useAttitude, let swath = replay?.candidate.swath else { return nil }
-        if date < swath.start { return -1 }
-        if date >= swath.end { return Int.max }
-        return Int(date.timeIntervalSince(swath.start) * 8)
+    private var complete: Bool {
+        guard layers.showImaging, !layers.useAttitude, let swath = replay?.candidate.swath else { return false }
+        return date >= swath.end
     }
 
     var groundLines: [DutyOrbitLine: [[DutyGlobe.Point]]] {
@@ -167,9 +165,7 @@ extension DutyGlobeFrame {
             }
             if let shape = replay.region?.vertices { result[.area] = boundary(shape) }
             if !layers.useAttitude, let strip = replay.candidate.swath {
-                result[.swath] = boundary(strip.boundary)
-                let progress = strip.boundary(until: date)
-                if progress.count > 2 { result[.swept] = boundary(progress) }
+                result[complete ? .swept : .swath] = boundary(strip.boundary)
             }
         }
         return result
@@ -178,7 +174,9 @@ extension DutyGlobeFrame {
     // Instantaneous paths update independently so that playing the camera
     // does not regenerate every static grid and satellite overlay.
     var payloadTint: UIColor { layers.useAttitude ? .systemYellow : .systemMint }
-    var payloadPath: [DutyGlobe.Point] { layers.showImaging ? projection?.path ?? [] : [] }
+    var payloadPath: [DutyGlobe.Point] {
+        layers.showImaging ? projection?.outline(replay?.candidate.swath) ?? [] : []
+    }
     var payloadAim: DutyGlobe.Point? {
         if replay != nil { return projection?.center }
         return visibleFromTarget ? targetPoint : nil
